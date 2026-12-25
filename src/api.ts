@@ -1,7 +1,7 @@
 import type { Character, Message } from '../shared/spec';
 
 /** A character as the page gets it: without the dossier, and told only whether the voice is ready. */
-export type Shown = Omit<Character, 'persona' | 'voice'> & { voice: { accent: string; description: string; ready: boolean; own: boolean } };
+export type Shown = Omit<Character, 'persona' | 'voice'> & { voice: { accent: string; description: string; ready: boolean; own: boolean; trouble?: string } };
 export interface Status { claude: boolean; eleven: boolean; models: { chat: string; voice: string | null } }
 
 export class ApiError extends Error {}
@@ -40,7 +40,7 @@ export const api = {
   messages: (id: string) => json<Message[]>(call(`/characters/${id}/messages`)),
   forget: (id: string) => call(`/characters/${id}/messages`, { method: 'DELETE' }),
   greet: (who: string, id: string) => post(`/characters/${who}/greet`, { id }),
-  prepareVoice: (who: string) => json<Shown['voice']>(post(`/characters/${who}/voice`, {})),
+  prepareVoice: (who: string, again = false) => json<Shown['voice']>(post(`/characters/${who}/voice`, { again })),
   cut: (who: string, id: string, after: string | undefined, text: string) => post(`/characters/${who}/cut`, { id, after, text }),
   hear: async (wav: ArrayBuffer) => (await json<{ text: string }>(call('/hear', { method: 'POST', headers: { 'content-type': 'audio/wav' }, body: wav }))).text,
   portrait: (id: string, image: Blob) => call(`/characters/${id}/portrait`, { method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: image }),

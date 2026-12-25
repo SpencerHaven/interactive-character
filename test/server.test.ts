@@ -112,14 +112,22 @@ test('on the free plan no voice is attempted, and a voice named after the charac
   await req('DELETE', A); expect(voices.requests.some((r) => r.method === 'DELETE')).toBe(false);
 });
 
-test('a stopgap voice gives way to a new one after an upgrade, and failing costs credits only once', async () => {
-  const eleven: Parameters<typeof fakeEleven>[0] = { plan: 'unknown' }, { req, voices, store } = await setup(undefined, { eleven });
-  await req('POST', `${A}/voice`, {}); await req('POST', `${A}/voice`, {});
-  expect(voices.requests.filter((r) => r.path.endsWith('/design')).length).toBe(1);
-  const later = await setup(undefined, { eleven: { plan: 'starter' } });
-  await later.store.put((await store.get('thomas-aquinas'))!);
-  expect(await (await later.req('POST', `${A}/voice`, {})).json()).toMatchObject({ own: true });
-  expect((await later.store.get('thomas-aquinas'))!.voice).toMatchObject({ voiceId: 'designed1', designed: true });
+test('a stopgap voice gives way to a new one after an upgrade, even if the page does not ask', async () => {
+  const before = await setup(undefined, { eleven: { plan: 'free' } }), why = await (await before.req('POST', `${A}/voice`, {})).json() as any;
+  expect(why.trouble).toContain('free plan');
+  const { req, store, voices } = await setup(undefined, { eleven: { plan: 'starter' } });
+  await store.put((await before.store.get('thomas-aquinas'))!);
+  await (await req('POST', `${A}/say`, { text: 'Peace.' })).text();
+  expect(voices.requests.at(-1)!.path).toContain('/designed1/');
+  expect((await store.get('thomas-aquinas'))!.voice).toMatchObject({ voiceId: 'designed1', designed: true, own: true });
+});
+
+test('a failed voice says why, and is tried again only when asked, since a try costs credits', async () => {
+  const eleven: Parameters<typeof fakeEleven>[0] = { plan: 'unknown' }, { req, voices } = await setup(undefined, { eleven });
+  const prepare = async (again = false) => (await req('POST', `${A}/voice`, { again })).json(), tries = () => voices.requests.filter((r) => r.path.endsWith('/design')).length;
+  await prepare(); expect(await prepare()).toMatchObject({ own: false, trouble: expect.stringContaining('paid plan') }); expect(tries()).toBe(1);
+  eleven!.plan = 'starter';
+  expect(await prepare(true)).toMatchObject({ own: true }); expect(tries()).toBe(2);
 });
 
 test('a new character is researched, built, given a voice and saved, and can be deleted for good', async () => {

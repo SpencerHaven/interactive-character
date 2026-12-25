@@ -56,30 +56,34 @@ export function createApp({ store, cfg, eleven, claude, claudeReady }: Deps) {
    * Finds the character a voice: one the visitor made for them, or else a new one, or else the nearest ready-made one.
    * A ready-made voice is only a stopgap, so this looks again each time the character is met.
    */
-  const settleVoice = (c: Character): Promise<string> => {
+  const settleVoice = (c: Character, again = false): Promise<string> => {
     let p = voices.get(c.id);
     if (!p) {
       p = (async () => {
-        const [all, plan] = await Promise.all([eleven.voices(), eleven.canMake()]), kept = all.find((v) => v.voice_id === c.voice.voiceId)?.voice_id;
-        let voiceId = namedFor(c, all), designed = false, own = !!voiceId, free = !!plan?.free;
-        // Without knowing the plan, one try is enough: trying costs credits.
-        if (!voiceId && (plan ? plan.can : !kept) && !failed.has(c.id)) {
-          try { voiceId = await eleven.design(c); designed = own = true; }
-          catch (e) { failed.add(c.id); free ||= /paid plan/i.test(friendly(e)); console.warn(`${c.name} speaks with a ready-made voice for now. ${friendly(e)}`); }
+        const [all, plan] = await Promise.all([eleven.voices(), eleven.plan()]), kept = all.find((v) => v.voice_id === c.voice.voiceId)?.voice_id;
+        let voiceId = namedFor(c, all), designed = false, own = !!voiceId, free = !!plan?.free, why = plan?.no ?? '';
+        // A try costs credits, so one that failed is not repeated until the app restarts or the visitor asks.
+        if (!voiceId && !why && !again) why = failed.get(c.id) ?? '';
+        if (!voiceId && !why) {
+          try { voiceId = await eleven.design(c); designed = own = true; failed.delete(c.id); console.log(`${c.name} has a voice of their own now.`); }
+          catch (e) { why = friendly(e); failed.set(c.id, why); free ||= /paid plan/i.test(why); }
         }
+        if (!own && trouble.get(c.id) !== why) console.warn(`${c.name} speaks with a ready-made voice for now. ${why}`);
+        if (own) trouble.delete(c.id); else trouble.set(c.id, why);
         voiceId ??= kept ?? eleven.nearest(c, all, free);
         const now = await store.get(c.id);
         if (now) await store.put({ ...now, voice: { ...now.voice, voiceId, designed, own } });
         else if (designed && !creating.has(c.id)) await eleven.forget(voiceId).catch(() => {});
+        checked.add(c.id);
         return voiceId;
       })().finally(() => voices.delete(c.id));
       voices.set(c.id, p);
     }
     return p;
   };
-  const failed = new Set<string>();
+  const failed = new Map<string, string>(), trouble = new Map<string, string>(), checked = new Set<string>();
   /** The voice to speak with now. If one is being found, that is worth the wait: a voice should not change mid-speech. */
-  const voiceOf = async (c: Character) => voices.get(c.id) ?? c.voice.voiceId ?? settleVoice(c);
+  const voiceOf = async (c: Character) => voices.get(c.id) ?? (c.voice.voiceId && (c.voice.designed || checked.has(c.id)) ? c.voice.voiceId : settleVoice(c));
   const creating = new Set<string>();
 
   app.get('/api/status', (c) => c.json({ claude: claudeReady(), eleven: eleven.ready, models: { chat: cfg.chatModel, voice: eleven.ready ? cfg.ttsModel : null } }));
@@ -164,8 +168,9 @@ export function createApp({ store, cfg, eleven, claude, claudeReady }: Deps) {
 
   /** Gets the voice ready ahead of time, so the first words do not have to wait for it. */
   app.post('/api/characters/:id/voice', async (c) => {
-    const who = await found(c.req.param('id')); if (!who.voice.designed) await settleVoice(who);
-    return c.json(shown(await found(who.id)).voice);
+    const { again } = z.object({ again: z.boolean().default(false) }).parse(await c.req.json());
+    const who = await found(c.req.param('id')); if (!who.voice.designed) await settleVoice(who, again);
+    return c.json({ ...shown(await found(who.id)).voice, trouble: trouble.get(who.id) });
   });
   app.post('/api/characters/:id/say', async (c) => {
     const who = await found(c.req.param('id')), { text, before } = z.object({ text: z.string().trim().min(1).max(3000), before: z.string().max(3000).default('') }).parse(await c.req.json());

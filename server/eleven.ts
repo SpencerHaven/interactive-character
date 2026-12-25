@@ -30,13 +30,13 @@ export class Eleven {
     return kept.voice_id;
   }
 
-  /** Whether the plan lets the app make a voice now. Undefined if the key may not look that up. */
-  async canMake(): Promise<{ free: boolean; can: boolean } | undefined> {
+  /** Whether the plan lets the app make a voice now, and if not, why. Undefined if the key may not look that up. */
+  async plan(): Promise<{ free: boolean; no?: string } | undefined> {
     try {
       const p = await (await this.call('/v1/user/subscription')).json() as { tier?: string; voice_slots_used?: number; voice_limit?: number };
       if (!p.tier) return undefined;
-      const free = p.tier === 'free';
-      return { free, can: !free && (p.voice_slots_used ?? 0) < (p.voice_limit ?? Infinity) };
+      if (p.tier === 'free') return { free: true, no: 'ElevenLabs says the account of this API key is on the free plan, which does not let the app make voices.' };
+      return { free: false, no: (p.voice_slots_used ?? 0) >= (p.voice_limit ?? Infinity) ? `All ${p.voice_limit} voice slots of this ElevenLabs plan are in use.` : undefined };
     } catch { return undefined; }
   }
 

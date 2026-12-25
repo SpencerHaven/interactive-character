@@ -11,7 +11,7 @@ Thomas Aquinas is there from the start, in his cell at Saint-Jacques in Paris in
 You need [Node.js](https://nodejs.org) 20.12 or newer, and two keys:
 
 - **Claude** writes the replies and prepares new characters. Get a key at [platform.claude.com](https://platform.claude.com).
-- **ElevenLabs** gives the voices and accents, and writes down what you say. Get a key in your [ElevenLabs settings](https://elevenlabs.io/app/settings/api-keys). If you limit what the key may do, allow text to speech, speech to text, voices, and reading your user details (that is how the app sees your plan). Without this key the characters use your browser's own voice, which has no accent, and the microphone works only in Chrome, Edge and Safari.
+- **ElevenLabs** gives the voices and accents, and writes down what you say. Get a key in your [ElevenLabs settings](https://elevenlabs.io/app/settings/api-keys). If you limit what the key may do, allow text to speech, speech to text, voices (read and write), voice generation, and reading your user details (that is how the app sees your plan). Without this key the characters use your browser's own voice, which has no accent, and the microphone works only in Chrome, Edge and Safari.
 
 Then:
 

@@ -46,16 +46,24 @@ export async function createSheet(status: Status | undefined, onDone: (c: Shown)
   if (status && !status.claude) problem.textContent = 'Creating a character needs Claude. Add ANTHROPIC_API_KEY to the .env file and restart the app.';
   const d = sheet('New character', form); name.focus();
 }
-/** How to give a character their own voice when the plan does not let the app make one. */
-function voiceHelp(c: Shown) {
-  const words = [c.voice.description, c.voice.accent && `Accent: ${c.voice.accent}.`].filter(Boolean).join(' ');
-  const copy = h('button', { class: 'plain', onclick: () => void navigator.clipboard.writeText(words).then(() => { copy.textContent = 'Copied'; }).catch(() => { copy.textContent = 'Select the text above to copy it'; }) }, 'Copy the description');
-  return [h('h3', {}, 'Their voice'), h('p', {}, `This is a ready-made voice, so the accent is not theirs. The app could not make one with your ElevenLabs plan, which happens on the free plan or when its voice slots are full. You can make one yourself: on elevenlabs.io, design a voice from this description and save it under the name “${c.name}”. Then leave and come back in, and they will use it.`),
-    h('blockquote', {}, words), copy];
+/** Whether they speak with a voice of their own, why not, and what to do about it. */
+function voicePart(c: Shown) {
+  const words = [c.voice.description, c.voice.accent && `Accent: ${c.voice.accent}.`].filter(Boolean).join(' '), part = h('div', {});
+  const draw = () => {
+    if (c.voice.own) return part.replaceChildren(h('h3', {}, 'Their voice'), h('p', {}, 'Made for them, from what is known and guessed about how they spoke.'));
+    const again = h('button', { class: 'main', onclick: async () => {
+      again.disabled = true; again.textContent = 'Making the voice…';
+      try { c.voice = await api.prepareVoice(c.id, true); draw(); } catch (e) { c.voice.trouble = (e as Error).message; draw(); }
+    } }, 'Make their own voice');
+    const copy = h('button', { class: 'plain', onclick: () => void navigator.clipboard.writeText(words).then(() => { copy.textContent = 'Copied'; }).catch(() => { copy.textContent = 'Select the text above to copy it'; }) }, 'Copy the description');
+    part.replaceChildren(h('h3', {}, 'Their voice'), h('p', {}, 'This is a ready-made voice, so the accent is not theirs.'), ...(c.voice.trouble ? [h('p', { class: 'problem' }, c.voice.trouble)] : []), again,
+      h('p', {}, `Or make one yourself: on elevenlabs.io, design a voice from this description and save it under the name “${c.name}”. Then leave and come back in.`), h('blockquote', {}, words), copy);
+  };
+  draw(); return part;
 }
 export function aboutSheet(c: Shown, status?: Status) {
   sheet(c.name, h('div', { class: 'body about' }, h('p', { class: 'lead' }, [c.epithet, c.dates].filter(Boolean).join(', ')), h('p', {}, c.summary),
     h('h3', {}, 'What is known of their looks'), h('p', {}, c.likeness), c.uncertain && h('h3', {}, 'What is guesswork'), c.uncertain && h('p', {}, c.uncertain),
-    ...(status?.eleven && c.voice.ready && !c.voice.own ? voiceHelp(c) : []),
+    status?.eleven && c.voice.ready && voicePart(c),
     h('p', { class: 'small' }, 'The replies are written by an AI from what is recorded about this person. It can be wrong, so check anything that matters.')));
 }
