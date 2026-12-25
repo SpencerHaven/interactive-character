@@ -37,9 +37,9 @@ You can also sign in to Claude without a key in the file:
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
 ```
 
-Both services charge for use. A reply costs a small amount for each; making a new character costs more, because it reads several web pages. The first conversation with a character also makes their voice, which takes up one of the voice slots of your ElevenLabs plan.
+Both services charge for use. A reply costs a small amount for each; making a new character costs more, because it reads several web pages. The first conversation with a character also makes their voice, which takes up one of the voice slots of your ElevenLabs plan. The free plan holds 3 saved voices, Starter 10, Creator 30 and Pro 160. Settings shows how much of your plan is used.
 
-The **free ElevenLabs plan** does not let an app make voices, so characters start with a ready-made voice and the wrong accent. You can make up to three yourself on the ElevenLabs site: click the character's name in the app, copy the description of their voice, use it in Voice Design, and save the voice under the character's name. They use it the next time you go in. On a paid plan the app makes the voices itself, also for characters who began with a ready-made one.
+The **free ElevenLabs plan** does not let an app make voices, so characters start with a ready-made voice and the wrong accent. You can make up to three yourself on the ElevenLabs site: click the character's name in the app, press **Try other voices** to see the description of their voice, use it in Voice Design, and save the voice under the character's name. They use it the next time you go in. On a paid plan the app makes the voices itself, also for characters who began with a ready-made one.
 
 ## Using it
 
@@ -47,6 +47,7 @@ The **free ElevenLabs plan** does not let an app make voices, so characters star
 - **Type**: write and press Enter, also while they are speaking.
 - **Interrupt**: start talking, send a message, or press Escape. They remember only as much of their own reply as you heard.
 - **Voice and speech bubble**: the two buttons at the top right switch each on or off. One always stays on.
+- **Change a voice**: click the character's name, then **Try other voices**. Edit the description or the accent if you like, listen to a few, and pick one. You can also switch to a ready-made voice, and back.
 - **New characters**: the empty frame in the gallery, or Settings. It takes a few minutes. Living people are turned down.
 - **Look around**: drag to turn, scroll to come closer, double-click to go back.
 

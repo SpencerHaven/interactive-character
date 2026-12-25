@@ -24,6 +24,8 @@ export async function settingsSheet(o: { who?: Shown; onNew(): void; onRestart?(
     line(s.claude, 'Claude', s.claude ? 'is connected and writes the replies.' : 'is not connected, so nobody can answer. Add ANTHROPIC_API_KEY to the .env file and restart the app.'),
     line(s.eleven, 'ElevenLabs', s.eleven ? 'is connected, for the voices and the microphone.' : 'is not connected. Characters use this browser’s own voice, without an accent, until you add ELEVENLABS_API_KEY to the .env file and restart.'),
   ] : [h('p', { class: 'missing' }, 'The app’s server is not answering.')]));
+  const p = s?.eleven ? await api.plan().catch(() => null) : null, n = (x: number) => x.toLocaleString('en');
+  if (p) keys.append(h('p', { class: 'plan' }, `Your ElevenLabs plan (${p.tier.replaceAll('_', ' ')}): ${n(p.voices[0])} of ${n(p.voices[1])} saved voices and ${n(p.credits[0])} of ${n(p.credits[1])} credits used.`));
 }
 
 const STAGES: [string, string][] = [['research', 'Reading about them'], ['likeness', 'Working out what they looked like'], ['place', 'Building the place'], ['voice', 'Finding the voice']];
@@ -46,24 +48,53 @@ export async function createSheet(status: Status | undefined, onDone: (c: Shown)
   if (status && !status.claude) problem.textContent = 'Creating a character needs Claude. Add ANTHROPIC_API_KEY to the .env file and restart the app.';
   const d = sheet('New character', form); name.focus();
 }
-/** Whether they speak with a voice of their own, why not, and what to do about it. */
-function voicePart(c: Shown) {
-  const words = [c.voice.description, c.voice.accent && `Accent: ${c.voice.accent}.`].filter(Boolean).join(' '), part = h('div', {});
-  const draw = () => {
-    if (c.voice.own) return part.replaceChildren(h('h3', {}, 'Their voice'), h('p', {}, 'Made for them, from what is known and guessed about how they spoke.'));
-    const again = h('button', { class: 'main', onclick: async () => {
-      again.disabled = true; again.textContent = 'Making the voice…';
-      try { c.voice = await api.prepareVoice(c.id, true); draw(); } catch (e) { c.voice.trouble = (e as Error).message; draw(); }
-    } }, 'Make their own voice');
-    const copy = h('button', { class: 'plain', onclick: () => void navigator.clipboard.writeText(words).then(() => { copy.textContent = 'Copied'; }).catch(() => { copy.textContent = 'Select the text above to copy it'; }) }, 'Copy the description');
-    part.replaceChildren(h('h3', {}, 'Their voice'), h('p', {}, 'This is a ready-made voice, so the accent is not theirs.'), ...(c.voice.trouble ? [h('p', { class: 'problem' }, c.voice.trouble)] : []), again,
-      h('p', {}, `Or make one yourself: on elevenlabs.io, design a voice from this description and save it under the name “${c.name}”. Then leave and come back in.`), h('blockquote', {}, words), copy);
+/** Which voice they have, and ways to change it: hear a few new ones and pick, or use a ready-made one. `hush` quiets the room for listening. */
+function voicePart(c: Shown, hush: () => void) {
+  const part = h('div', { class: 'voice' }), sound = new Audio();
+  let playing: HTMLButtonElement | undefined;
+  const still = () => { sound.pause(); if (playing) playing.textContent = 'Play'; playing = undefined; };
+  const button = (cls: string, text: string, busy: string, work: () => Promise<void>) => {
+    const b = h('button', { type: 'button', class: cls, onclick: async () => {
+      still(); part.inert = true; b.textContent = busy; problem.textContent = '';
+      try { await work(); } catch (e) { problem.textContent = (e as Error).message; } finally { part.inert = false; b.textContent = text; }
+    } }, text);
+    return b;
   };
-  draw(); return part;
+  const problem = h('p', { class: 'problem', role: 'alert' });
+  const use = (kind: 'own' | 'standard') => async () => { c.voice = await api.useVoice(c.id, kind); draw(); };
+  const chooser = () => {
+    const description = h('textarea', { id: 'v-words', rows: 5, maxLength: 700, value: c.voice.description }), accent = h('input', { id: 'v-accent', maxLength: 200, value: c.voice.accent }), list = h('ul', { class: 'choices' });
+    const wanted = () => ({ description: description.value.trim(), accent: accent.value.trim() });
+    const make = button('main', 'Make a few to choose from', 'Making them…', async () => {
+      const want = wanted(), found = await api.voicePreviews(c.id, want);
+      list.replaceChildren(...found.map((v, i) => {
+        const play = h('button', { type: 'button', class: 'plain', onclick: () => {
+          const same = playing === play; still(); if (same) return;
+          hush(); playing = play; play.textContent = 'Stop'; sound.src = `data:${v.type};base64,${v.audio}`; void sound.play().catch(() => { still(); problem.textContent = 'This voice could not be played.'; });
+        } }, 'Play');
+        return h('li', {}, h('span', {}, `Voice ${i + 1}`), play, button('plain', 'Use this voice', 'Saving…', async () => { c.voice = await api.keepVoice(c.id, { id: v.id, ...want }); draw('They will use it from their next words.'); }));
+      }));
+      list.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+    return [h('fieldset', {}, h('label', { for: 'v-words' }, 'How they should sound'), description, h('label', { for: 'v-accent' }, 'Accent'), accent,
+      h('p', { class: 'hint' }, 'Each round uses some ElevenLabs credits. If the app made them a voice before, the one you pick replaces it, and the old one is deleted from your account.'), make), list];
+  };
+  const draw = (news = '', choosing = false) => {
+    still(); problem.textContent = c.voice.trouble ?? '';
+    part.replaceChildren(h('h3', {}, 'Their voice'),
+      h('p', {}, c.voice.own ? 'Made for them, from what is known and guessed about how they spoke.' : c.voice.standard ? 'The nearest ready-made voice, as you chose. The accent is not theirs.' : 'This is a ready-made voice, so the accent is not theirs.', news && ` ${news}`), problem,
+      h('div', { class: 'actions' }, !choosing && h('button', { type: 'button', class: 'plain', onclick: () => draw('', true) }, 'Try other voices'),
+        c.voice.own ? button('plain', 'Use a ready-made voice', 'Changing…', use('standard')) : button('plain', c.voice.standard ? 'Use their own voice' : 'Make their own voice', 'Changing…', use('own'))),
+      ...(choosing ? chooser() : []),
+      ...(c.voice.trouble && !choosing ? [h('p', { class: 'hint' }, `You can also design a voice on elevenlabs.io and save it under the name “${c.name}”. They will use it the next time you come in.`)] : []));
+  };
+  sound.onended = still; draw(); return { part, still };
 }
-export function aboutSheet(c: Shown, status?: Status) {
-  sheet(c.name, h('div', { class: 'body about' }, h('p', { class: 'lead' }, [c.epithet, c.dates].filter(Boolean).join(', ')), h('p', {}, c.summary),
+export function aboutSheet(c: Shown, status: Status | undefined, hush: () => void): HTMLDialogElement {
+  const voice = status?.eleven && c.voice.ready ? voicePart(c, hush) : undefined;
+  const d = sheet(c.name, h('div', { class: 'body about' }, h('p', { class: 'lead' }, [c.epithet, c.dates].filter(Boolean).join(', ')), h('p', {}, c.summary),
     h('h3', {}, 'What is known of their looks'), h('p', {}, c.likeness), c.uncertain && h('h3', {}, 'What is guesswork'), c.uncertain && h('p', {}, c.uncertain),
-    status?.eleven && c.voice.ready && voicePart(c),
+    voice?.part,
     h('p', { class: 'small' }, 'The replies are written by an AI from what is recorded about this person. It can be wrong, so check anything that matters.')));
+  d.addEventListener('close', () => voice?.still()); return d;
 }

@@ -21,15 +21,21 @@ export async function fakeClaude(answer: (body: any) => string, o: { delay?: num
   return listen(s, requests);
 }
 
-export async function fakeEleven(o: { hear?: () => string; designFails?: boolean; sayFails?: boolean; plan?: 'free' | 'starter' | 'unknown'; mine?: { voice_id: string; name: string; category: string; labels?: Record<string, string> }[] } = {}): Promise<Fake> {
-  const requests: Fake['requests'] = [];
+/** Two seconds of one note, as a .wav file. */
+const tone = (hz: number) => {
+  const n = 16000, b = Buffer.alloc(44 + n * 2); b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(8000, 24); b.writeUInt32LE(16000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(3000 * Math.sin(i / 8000 * 6.283 * hz)), 44 + i * 2);
+  return b.toString('base64');
+};
+export async function fakeEleven(o: { hear?: () => string; designFails?: boolean; sayFails?: boolean; full?: boolean; plan?: 'free' | 'starter' | 'unknown'; mine?: { voice_id: string; name: string; category: string; labels?: Record<string, string> }[] } = {}): Promise<Fake> {
+  const requests: Fake['requests'] = []; let made = 0;
   const s = createServer(async (q, r) => {
     const raw = await body(q), path = q.url!.split('?')[0]; let b: any; try { b = JSON.parse(raw.toString()); } catch { b = raw.length; }
     requests.push({ path, method: q.method!, body: b });
     const json = (x: unknown, code = 200) => { r.writeHead(code, { 'content-type': 'application/json' }); r.end(JSON.stringify(x)); };
-    if (path === '/v1/text-to-voice/design') return o.designFails ? json({ detail: { message: 'voice limit reached' } }, 400) : json({ previews: [{ generated_voice_id: 'gen1' }] });
-    if (path === '/v1/text-to-voice') return o.plan === 'free' || o.plan === 'unknown' ? json({ detail: { message: 'Creating a voice through the API is only available on a paid plan.' } }, 403) : json({ voice_id: 'designed1' });
-    if (path === '/v1/user/subscription') return o.plan === 'unknown' ? json({ detail: { message: 'The key is missing the permission user_read.' } }, 401) : json({ tier: o.plan ?? 'starter', voice_slots_used: 1, voice_limit: 10 });
+    if (path === '/v1/text-to-voice/design') return o.designFails ? json({ detail: { message: 'voice limit reached' } }, 400) : json({ previews: [1, 2, 3].map((n) => ({ generated_voice_id: `gen${n}`, audio_base_64: tone(200 + 90 * n), media_type: 'audio/wav' })) });
+    if (path === '/v1/text-to-voice') return o.plan === 'free' || o.plan === 'unknown' ? json({ detail: { message: 'Creating a voice through the API is only available on a paid plan.' } }, 403) : json({ voice_id: `designed${++made}` });
+    if (path === '/v1/user/subscription') return o.plan === 'unknown' ? json({ detail: { message: 'The key is missing the permission user_read.' } }, 401) : json({ tier: o.plan ?? 'starter', voice_slots_used: o.full ? 10 : 1, voice_limit: 10, character_count: 1200, character_limit: 30000 });
     if (path === '/v1/voices') return json({ voices: [...(o.mine ?? []), { voice_id: 'f1', category: 'premade', labels: { gender: 'female', accent: 'italian' } }, { voice_id: 'm1', category: 'premade', labels: { gender: 'male', accent: 'british', age: 'middle_aged' } }] });
     if (path.startsWith('/v1/voices/')) return json({ status: 'ok' });
     if (path === '/v1/speech-to-text') return json({ text: o.hear?.() ?? '' });

@@ -161,6 +161,8 @@ export const VoiceSchema = z.object({
   designed: bool(false),
   /** True when the voice was made for this character, by the app or by the visitor on the ElevenLabs site. */
   own: bool(false),
+  /** True when the visitor prefers a ready-made voice. `spare` is then the voice the app had made, kept in case they change their mind. */
+  standard: bool(false), spare: z.string().optional().catch(undefined),
 });
 
 export const CharacterSchema = z.object({

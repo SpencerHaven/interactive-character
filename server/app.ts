@@ -27,7 +27,7 @@ export function friendly(e: unknown): string {
   return e instanceof Error ? e.message : 'Something went wrong.';
 }
 /** What the page needs to know; the dossier stays on the server. */
-const shown = ({ persona, ...c }: Character) => ({ ...c, voice: { accent: c.voice.accent, description: c.voice.description, ready: !!c.voice.voiceId, own: c.voice.designed || c.voice.own } });
+const shown = ({ persona, ...c }: Character) => ({ ...c, voice: { accent: c.voice.accent, description: c.voice.description, ready: !!c.voice.voiceId, own: c.voice.designed || c.voice.own, standard: c.voice.standard } });
 
 export function createApp({ store, cfg, eleven, claude, claudeReady }: Deps) {
   const app = new Hono();
@@ -61,15 +61,15 @@ export function createApp({ store, cfg, eleven, claude, claudeReady }: Deps) {
     if (!p) {
       p = (async () => {
         const [all, plan] = await Promise.all([eleven.voices(), eleven.plan()]), kept = all.find((v) => v.voice_id === c.voice.voiceId)?.voice_id;
-        let voiceId = namedFor(c, all), designed = false, own = !!voiceId, free = !!plan?.free, why = plan?.no ?? '';
+        let voiceId = c.voice.standard ? kept ?? eleven.nearest(c, all, !!plan?.free) : namedFor(c, all), designed = false, own = !!voiceId && !c.voice.standard, free = !!plan?.free, why = voiceId ? '' : plan?.no ?? '';
         // A try costs credits, so one that failed is not repeated until the app restarts or the visitor asks.
         if (!voiceId && !why && !again) why = failed.get(c.id) ?? '';
         if (!voiceId && !why) {
           try { voiceId = await eleven.design(c); designed = own = true; failed.delete(c.id); console.log(`${c.name} has a voice of their own now.`); }
           catch (e) { why = friendly(e); failed.set(c.id, why); free ||= /paid plan/i.test(why); }
         }
-        if (!own && trouble.get(c.id) !== why) console.warn(`${c.name} speaks with a ready-made voice for now. ${why}`);
-        if (own) trouble.delete(c.id); else trouble.set(c.id, why);
+        if (why && trouble.get(c.id) !== why) console.warn(`${c.name} speaks with a ready-made voice for now. ${why}`);
+        if (!why) trouble.delete(c.id); else trouble.set(c.id, why);
         voiceId ??= kept ?? eleven.nearest(c, all, free);
         const now = await store.get(c.id);
         if (now) await store.put({ ...now, voice: { ...now.voice, voiceId, designed, own } });
@@ -92,7 +92,8 @@ export function createApp({ store, cfg, eleven, claude, claudeReady }: Deps) {
   app.delete('/api/characters/:id', async (c) => {
     const who = await found(c.req.param('id'));
     await store.remove(who.id);
-    if (who.voice.designed && who.voice.voiceId && eleven.ready) await eleven.forget(who.voice.voiceId).catch((e) => console.warn('Could not delete the voice:', friendly(e)));
+    const made = who.voice.designed ? who.voice.voiceId : who.voice.spare;
+    if (made && eleven.ready) await eleven.forget(made).catch((e) => console.warn('Could not delete the voice:', friendly(e)));
     return c.json({ ok: true });
   });
 
@@ -167,11 +168,58 @@ export function createApp({ store, cfg, eleven, claude, claudeReady }: Deps) {
   });
 
   /** Gets the voice ready ahead of time, so the first words do not have to wait for it. */
-  app.post('/api/characters/:id/voice', async (c) => {
-    const { again } = z.object({ again: z.boolean().default(false) }).parse(await c.req.json());
-    const who = await found(c.req.param('id')); if (!who.voice.designed) await settleVoice(who, again);
-    return c.json({ ...shown(await found(who.id)).voice, trouble: trouble.get(who.id) });
+  const voiceNow = async (id: string) => ({ ...shown(await found(id)).voice, trouble: trouble.get(id) });
+  app.post('/api/characters/:id/voice', async (c) => { const who = await found(c.req.param('id')); if (!who.voice.designed) await settleVoice(who); return c.json(await voiceNow(who.id)); });
+
+  /** One change at a time to a character's voice. Speech waits for it. */
+  const changeVoice = async (id: string, work: (c: Character) => Promise<Partial<Character['voice']>>) => {
+    while (voices.has(id)) await voices.get(id)!.catch(() => {});
+    const p = (async () => {
+      const voice = await work(await found(id)), now = await found(id), next = { ...now.voice, ...voice };
+      await store.put({ ...now, voice: next }); checked.add(id); trouble.delete(id); failed.delete(id);
+      return next.voiceId!;
+    })().finally(() => voices.delete(id));
+    voices.set(id, p); await p;
+  };
+  const Wanted = z.object({ description: z.string().trim().min(10).max(700), accent: z.string().trim().max(200) });
+  /** The voice the app made for them, whether it is in use or set aside. */
+  const madeFor = ({ voice: v }: Character) => (v.designed ? v.voiceId : v.spare);
+  app.post('/api/characters/:id/voice/previews', async (c) => {
+    const who = await found(c.req.param('id')), want = Wanted.parse(await c.req.json()), plan = await eleven.plan();
+    // A full account is no obstacle if this voice replaces one the app made.
+    if (plan?.no && (plan.free || !madeFor(who))) throw new VoiceError(plan.no);
+    return c.json(await eleven.previews({ ...who, voice: { ...who.voice, ...want } }));
   });
+  app.post('/api/characters/:id/voice/keep', async (c) => {
+    const { id: preview, ...want } = Wanted.extend({ id: z.string().min(1).max(200) }).parse(await c.req.json()), id = (await found(c.req.param('id'))).id;
+    await changeVoice(id, async (who) => {
+      const old = madeFor(who), drop = () => old && eleven.forget(old).catch((e) => console.warn('Could not delete the old voice:', friendly(e))), full = !!old && !!(await eleven.plan())?.full;
+      if (full) await drop();
+      let voiceId: string;
+      try { voiceId = await eleven.keep({ ...who, voice: { ...who.voice, ...want } }, preview); } catch (e) {
+        if (full) await store.put({ ...who, voice: { ...who.voice, voiceId: undefined, spare: undefined, designed: false, own: false } });
+        throw e;
+      }
+      if (!full) await drop();
+      return { ...want, voiceId, designed: true, own: true, standard: false, spare: undefined };
+    });
+    return c.json(await voiceNow(id));
+  });
+  app.post('/api/characters/:id/voice/use', async (c) => {
+    const { kind } = z.object({ kind: z.enum(['standard', 'own']) }).parse(await c.req.json()), id = (await found(c.req.param('id'))).id;
+    let look = false;
+    await changeVoice(id, async (who) => {
+      if (kind === 'standard') {
+        const [all, plan] = await Promise.all([eleven.voices(), eleven.plan()]);
+        return { voiceId: eleven.nearest(who, all.filter((v) => v.category === 'premade'), !!plan?.free), designed: false, own: false, standard: true, spare: madeFor(who) };
+      }
+      if (who.voice.spare) return { voiceId: who.voice.spare, designed: true, own: true, standard: false, spare: undefined };
+      look = !who.voice.designed; return { standard: false };
+    });
+    if (look) await settleVoice(await found(id), true);
+    return c.json(await voiceNow(id));
+  });
+  app.get('/api/plan', async (c) => c.json((eleven.ready && (await eleven.plan())) || null));
   app.post('/api/characters/:id/say', async (c) => {
     const who = await found(c.req.param('id')), { text, before } = z.object({ text: z.string().trim().min(1).max(3000), before: z.string().max(3000).default('') }).parse(await c.req.json());
     const body = await eleven.say(await voiceOf(who), who, text, before, c.req.raw.signal);

@@ -22,10 +22,15 @@ export function talk(root: HTMLElement, stage: Stage | undefined, who: Shown, na
   const log = h('ol'), drawer = h('aside', { class: 'log', hidden: true, 'aria-label': 'Conversation so far' }, h('header', {}, h('h2', {}, 'Conversation'), h('button', { class: 'round', 'aria-label': 'Close', onclick: () => (drawer.hidden = true) }, icon('close'))), log);
   const cover = h('div', { class: 'cover' }, h('div', {}, h('p', { class: 'where' }, [who.setting.place, who.setting.year].filter(Boolean).join(', ')), h('h1', {}, who.name), h('p', { class: 'wait' }, 'Setting the scene')));
   cover.style.setProperty('--portrait', `url(/api/characters/${who.id}/portrait)`);
+  const about = () => {
+    let again = false; // Listening to voices should not be taken for the visitor talking.
+    const d = aboutSheet(who, status, () => { talker?.interrupt(); if (talker?.micOn) { again = true; void talker.listen(false); } });
+    d.addEventListener('close', () => { if (again && !gone) void talker?.listen(true); });
+  };
   const create = () => void createSheet(status, (c) => nav.open(c.id));
   root.replaceChildren(h('main', { class: 'talk' },
     h('header', {}, h('button', { class: 'round', 'aria-label': 'All characters', title: 'All characters', onclick: nav.home }, icon('back')),
-      h('button', { class: 'title', title: 'About them', onclick: () => aboutSheet(who, status) }, h('strong', {}, who.name), h('span', {}, [who.setting.place, who.setting.year].filter(Boolean).join(', '))),
+      h('button', { class: 'title', title: 'About them', onclick: about }, h('strong', {}, who.name), h('span', {}, [who.setting.place, who.setting.year].filter(Boolean).join(', '))),
       h('div', { class: 'tools' }, aloud, shown, h('button', { class: 'round', 'aria-label': 'Conversation so far', title: 'Conversation so far', onclick: () => { drawer.hidden = !drawer.hidden; log.scrollTop = 1e6; } }, icon('log')),
         h('button', { class: 'round', 'aria-label': 'Settings', title: 'Settings', onclick: () => void settingsSheet({ who, onNew: create, onRestart: () => void talker?.restart() }) }, icon('gear')))),
     bubble, h('footer', {}, caption, form, state), drawer, cover));

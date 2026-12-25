@@ -106,7 +106,7 @@ test('on the free plan no voice is attempted, and a voice named after the charac
   expect(voices.requests.some((r) => r.path.startsWith('/v1/text-to-voice'))).toBe(false);
   expect(await spoken()).toContain('/m1/'); // Not the library voice, which the free plan cannot use here.
   eleven!.mine!.push({ voice_id: 'mine', name: 'St. Thomas Áquinas, take 2', category: 'generated' });
-  expect(await prepare()).toMatchObject({ own: true }); expect(await spoken()).toContain('/mine/');
+  const mine = await prepare(); expect(mine).toMatchObject({ own: true }); expect(mine).not.toHaveProperty('trouble'); expect(await spoken()).toContain('/mine/');
   eleven!.mine!.pop();
   expect(await prepare()).toMatchObject({ own: false }); expect(await spoken()).toContain('/m1/');
   await req('DELETE', A); expect(voices.requests.some((r) => r.method === 'DELETE')).toBe(false);
@@ -124,10 +124,34 @@ test('a stopgap voice gives way to a new one after an upgrade, even if the page 
 
 test('a failed voice says why, and is tried again only when asked, since a try costs credits', async () => {
   const eleven: Parameters<typeof fakeEleven>[0] = { plan: 'unknown' }, { req, voices } = await setup(undefined, { eleven });
-  const prepare = async (again = false) => (await req('POST', `${A}/voice`, { again })).json(), tries = () => voices.requests.filter((r) => r.path.endsWith('/design')).length;
+  const prepare = async () => (await req('POST', `${A}/voice`, {})).json(), tries = () => voices.requests.filter((r) => r.path.endsWith('/design')).length;
   await prepare(); expect(await prepare()).toMatchObject({ own: false, trouble: expect.stringContaining('paid plan') }); expect(tries()).toBe(1);
   eleven!.plan = 'starter';
-  expect(await prepare(true)).toMatchObject({ own: true }); expect(tries()).toBe(2);
+  expect(await (await req('POST', `${A}/voice/use`, { kind: 'own' })).json()).toMatchObject({ own: true }); expect(tries()).toBe(2);
+});
+
+test('the visitor can hear other voices, pick one, and go back and forth to a ready-made one', async () => {
+  const { req, voices, store } = await setup(), post = async (path: string, body: object = {}) => (await req('POST', `${A}/voice${path}`, body)).json() as any, now = async () => (await store.get('thomas-aquinas'))!.voice;
+  const gone = () => voices.requests.filter((r) => r.method === 'DELETE').map((r) => r.path.split('/').at(-1));
+  await post(''); expect((await now()).voiceId).toBe('designed1');
+  const want = { description: 'An old man, very hoarse and slow.', accent: 'Sicilian' }, heard = await post('/previews', want);
+  expect(heard).toHaveLength(3); expect(voices.requests.at(-1)!.body.voice_description).toMatch(/hoarse.*Sicilian/); expect((await now()).voiceId).toBe('designed1');
+  expect(await post('/keep', { id: heard[1].id, ...want })).toMatchObject({ own: true, accent: 'Sicilian' });
+  expect(voices.requests.find((r) => r.body?.generated_voice_id === 'gen2')).toBeTruthy(); expect((await now()).voiceId).toBe('designed2'); expect(gone()).toEqual(['designed1']);
+  expect(await post('/use', { kind: 'standard' })).toMatchObject({ own: false, standard: true });
+  expect(await post('')).toMatchObject({ standard: true }); expect(await now()).toMatchObject({ voiceId: 'm1', spare: 'designed2' }); // The choice lasts.
+  expect(await post('/use', { kind: 'own' })).toMatchObject({ own: true, standard: false }); expect((await now()).voiceId).toBe('designed2'); expect(gone()).toEqual(['designed1']);
+  await post('/use', { kind: 'standard' }); await req('DELETE', A); expect(gone()).toEqual(['designed1', 'designed2']);
+});
+
+test('with every voice slot taken, a new voice can still replace the old one, but not be added', async () => {
+  const eleven: Parameters<typeof fakeEleven>[0] = {}, { req, voices } = await setup(undefined, { eleven }), want = { description: 'An old man, very hoarse and slow.', accent: '' };
+  eleven!.full = true;
+  const no = await req('POST', `${A}/voice/previews`, want); expect(no.status).toBe(502); expect(((await no.json()) as any).error).toContain('10 voice slots');
+  eleven!.full = false; await req('POST', `${A}/voice`, {}); eleven!.full = true;
+  expect((await req('POST', `${A}/voice/previews`, want)).status).toBe(200);
+  expect((await req('POST', `${A}/voice/keep`, { id: 'gen3', ...want })).status).toBe(200);
+  const order = voices.requests.map((r) => `${r.method} ${r.path}`); expect(order.lastIndexOf('DELETE /v1/voices/designed1')).toBeLessThan(order.lastIndexOf('POST /v1/text-to-voice'));
 });
 
 test('a new character is researched, built, given a voice and saved, and can be deleted for good', async () => {

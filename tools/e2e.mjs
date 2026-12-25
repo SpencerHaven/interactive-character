@@ -1,5 +1,5 @@
 // Plays through the whole app in a browser with stand-ins for Claude and ElevenLabs. Run "npm run build" first, then:
-// node --import tsx tools/e2e.mjs talk|mic|create OUT_DIR [speech.wav]
+// node --import tsx tools/e2e.mjs talk|mic|voice|create OUT_DIR [speech.wav]
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { creation, fakeClaude, fakeEleven } from '../test/fakes.ts';
 const { chromium } = createRequire(import.meta.url)('playwright');
-const [part, out, wav] = process.argv.slice(2), data = mkdtempSync(join(tmpdir(), 'character-e2e-')), PORT = String(5391 + ['talk', 'mic', 'create'].indexOf(part));
+const [part, out, wav] = process.argv.slice(2), data = mkdtempSync(join(tmpdir(), 'character-e2e-')), PORT = String(5391 + ['talk', 'mic', 'create', 'voice'].indexOf(part));
 const LONG = 'That is a good question, and it can be meant in two ways. If you ask whether a man can know that God exists, I say yes, for we see that things are moved, and whatever is moved is moved by another. But if you ask whether he can know what God is, I say no, not in this life. We know rather what he is not. And that is already a great deal to know.' + (part === 'mic' ? ' I could say more, and you must stop me if I grow tedious.'.repeat(12) : '');
 let heard = 'Wait, Thomas, what about evil?';
 const claude = await fakeClaude((b) => (typeof b.system === 'string' && b.system.startsWith('You are Thomas') ? (/evil/.test(JSON.stringify(b.messages.slice(-2))) ? 'Ah. Evil is not a thing, but a good that is missing.' : LONG) : creation(b)), { delay: 12 });
@@ -29,8 +29,23 @@ try {
   await page.locator('.cover.gone').waitFor({ state: 'attached', timeout: 60000 }); log('entered');
   await page.locator('.bubble:not([hidden]):not(.dots)').waitFor({ timeout: 20000 }); check(/^Peace/.test(await page.locator('.bubble').innerText()), 'he greets the visitor');
   const box = page.getByRole('textbox');
+  if (part !== 'voice') {
   await box.fill('Can we know that God exists?'); await box.press('Enter');
   await page.waitForFunction(() => /good question.*\bif you ask/i.test(document.querySelector('.bubble')?.textContent ?? ''), null, { timeout: 30000 }); await shot('speaking');
+  }
+  if (part === 'voice') {
+    await page.setViewportSize({ width: 420, height: 520 });
+    await page.getByTitle('About them').click(); await page.getByRole('button', { name: 'Try other voices' }).click();
+    await page.getByLabel('Accent').fill('Sicilian'); await page.getByRole('button', { name: 'Make a few' }).click();
+    await page.getByRole('button', { name: 'Play' }).nth(1).click(); await page.getByRole('button', { name: 'Stop', exact: true }).waitFor(); check(true, 'a new voice can be heard'); await shot('voices');
+    await page.getByRole('button', { name: 'Use this voice' }).nth(1).click(); await page.getByText('They will use it from their next words').waitFor();
+    check(eleven.requests.some((r) => r.body?.generated_voice_id === 'gen2' && /Sicilian/.test(r.body.voice_description)), 'the voice that was picked is saved');
+    await page.getByRole('button', { name: 'Use a ready-made voice' }).click(); await page.getByRole('button', { name: 'Use their own voice' }).waitFor(); check(true, 'and can be swapped for a ready-made one'); await shot('ready-made');
+    await page.getByRole('button', { name: 'Close' }).click(); await page.getByTitle('Settings').click(); await page.getByText('saved voices').scrollIntoViewIfNeeded(); await shot('plan'); check(true, 'settings show what is left of the plan');
+    await page.getByRole('button', { name: 'Close' }).click(); await page.getByPlaceholder(/Say something/).fill('And now?'); await page.keyboard.press('Enter');
+    for (let i = 0; i < 80 && !eleven.requests.at(-1).path.includes('/m1/'); i++) await page.waitForTimeout(250);
+    check(eleven.requests.at(-1).path.includes('/m1/'), 'the next words come in the chosen voice');
+  } else {
   if (part === 'mic') {
     await page.getByRole('button', { name: 'Microphone' }).click();
     await page.waitForFunction(() => document.querySelector('.state')?.textContent === 'Listening', null, { timeout: 30000 }); check(true, 'speech is noticed'); await shot('listening');
@@ -47,6 +62,7 @@ try {
   await page.keyboard.press('Escape'); await page.getByRole('button', { name: 'Speech bubble' }).click();
   check(await page.getByRole('button', { name: 'Speaking aloud' }).getAttribute('aria-pressed') === 'true', 'one way of answering always stays on');
   await page.getByRole('button', { name: 'Speech bubble' }).click();
+  }
   }
   } else {
   await page.getByRole('button', { name: 'Settings' }).click(); await page.locator('.keys .ok').first().waitFor(); await shot('settings');
