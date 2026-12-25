@@ -8,7 +8,7 @@ import type { Character, Message } from '../shared/spec';
 import { Declined, speak } from './chat';
 import type { Config } from './config';
 import { createCharacter, Refused } from './create';
-import { Eleven, VoiceError } from './eleven';
+import { Eleven, namedFor, VoiceError } from './eleven';
 import type { Store } from './store';
 
 export interface Deps { store: Store; cfg: Config; eleven: Eleven; claude: () => Anthropic; claudeReady: () => boolean }
@@ -27,7 +27,7 @@ export function friendly(e: unknown): string {
   return e instanceof Error ? e.message : 'Something went wrong.';
 }
 /** What the page needs to know; the dossier stays on the server. */
-const shown = ({ persona, ...c }: Character) => ({ ...c, voice: { accent: c.voice.accent, description: c.voice.description, ready: !!c.voice.voiceId } });
+const shown = ({ persona, ...c }: Character) => ({ ...c, voice: { accent: c.voice.accent, description: c.voice.description, ready: !!c.voice.voiceId, own: c.voice.designed || c.voice.own } });
 
 export function createApp({ store, cfg, eleven, claude, claudeReady }: Deps) {
   const app = new Hono();
@@ -52,16 +52,24 @@ export function createApp({ store, cfg, eleven, claude, claudeReady }: Deps) {
   const found = async (id: string) => { const c = Id.safeParse(id).success ? await store.get(id) : undefined; if (!c) throw new Missing(); return c; };
   class Missing extends VoiceError { constructor() { super('That character does not exist.', 404); } }
 
-  /** The character's voice, made the first time it is needed. */
-  const voiceOf = (c: Character): Promise<string> => {
-    if (c.voice.voiceId) return Promise.resolve(c.voice.voiceId);
+  /**
+   * Finds the character a voice: one the visitor made for them, or else a new one, or else the nearest ready-made one.
+   * A ready-made voice is only a stopgap, so this looks again each time the character is met.
+   */
+  const settleVoice = (c: Character): Promise<string> => {
     let p = voices.get(c.id);
     if (!p) {
       p = (async () => {
-        let voiceId: string, designed = true;
-        try { voiceId = await eleven.design(c); } catch (e) { console.warn(`Could not make a voice for ${c.name}, using a ready-made one:`, friendly(e)); voiceId = await eleven.nearest(c); designed = false; }
+        const [all, plan] = await Promise.all([eleven.voices(), eleven.canMake()]), kept = all.find((v) => v.voice_id === c.voice.voiceId)?.voice_id;
+        let voiceId = namedFor(c, all), designed = false, own = !!voiceId, free = !!plan?.free;
+        // Without knowing the plan, one try is enough: trying costs credits.
+        if (!voiceId && (plan ? plan.can : !kept) && !failed.has(c.id)) {
+          try { voiceId = await eleven.design(c); designed = own = true; }
+          catch (e) { failed.add(c.id); free ||= /paid plan/i.test(friendly(e)); console.warn(`${c.name} speaks with a ready-made voice for now. ${friendly(e)}`); }
+        }
+        voiceId ??= kept ?? eleven.nearest(c, all, free);
         const now = await store.get(c.id);
-        if (now) await store.put({ ...now, voice: { ...now.voice, voiceId, designed } });
+        if (now) await store.put({ ...now, voice: { ...now.voice, voiceId, designed, own } });
         else if (designed && !creating.has(c.id)) await eleven.forget(voiceId).catch(() => {});
         return voiceId;
       })().finally(() => voices.delete(c.id));
@@ -69,6 +77,9 @@ export function createApp({ store, cfg, eleven, claude, claudeReady }: Deps) {
     }
     return p;
   };
+  const failed = new Set<string>();
+  /** The voice to speak with now. If one is being found, that is worth the wait: a voice should not change mid-speech. */
+  const voiceOf = async (c: Character) => voices.get(c.id) ?? c.voice.voiceId ?? settleVoice(c);
   const creating = new Set<string>();
 
   app.get('/api/status', (c) => c.json({ claude: claudeReady(), eleven: eleven.ready, models: { chat: cfg.chatModel, voice: eleven.ready ? cfg.ttsModel : null } }));
@@ -152,11 +163,14 @@ export function createApp({ store, cfg, eleven, claude, claudeReady }: Deps) {
   });
 
   /** Gets the voice ready ahead of time, so the first words do not have to wait for it. */
-  app.post('/api/characters/:id/voice', async (c) => { await voiceOf(await found(c.req.param('id'))); return c.json({ ok: true }); });
+  app.post('/api/characters/:id/voice', async (c) => {
+    const who = await found(c.req.param('id')); if (!who.voice.designed) await settleVoice(who);
+    return c.json(shown(await found(who.id)).voice);
+  });
   app.post('/api/characters/:id/say', async (c) => {
     const who = await found(c.req.param('id')), { text, before } = z.object({ text: z.string().trim().min(1).max(3000), before: z.string().max(3000).default('') }).parse(await c.req.json());
     const body = await eleven.say(await voiceOf(who), who, text, before, c.req.raw.signal);
-    return new Response(body, { headers: { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' } });
+    return new Response(untilLeft(body, c.req.raw.signal), { headers: { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' } });
   });
   app.post('/api/hear', async (c) => {
     const wav = new Uint8Array(await c.req.arrayBuffer());
@@ -167,4 +181,12 @@ export function createApp({ store, cfg, eleven, claude, claudeReady }: Deps) {
   return app;
 }
 
+/** Passes sound on, and simply ends if the visitor breaks in, which is no error. */
+function untilLeft(body: ReadableStream<Uint8Array>, left: AbortSignal) {
+  const r = body.getReader();
+  return new ReadableStream<Uint8Array>({
+    async pull(c) { try { const { done, value } = await r.read(); if (done) c.close(); else c.enqueue(value); } catch (e) { if (left.aborted) c.close(); else c.error(e); } },
+    cancel: (why) => r.cancel(why).catch(() => {}),
+  });
+}
 function insertAfter(m: Message[], id: string, x: Message) { const i = m.findIndex((y) => y.id === id); return [...m.slice(0, i + 1), x, ...m.slice(i + 1)]; }

@@ -159,6 +159,8 @@ export const VoiceSchema = z.object({
   voiceId: z.string().optional().catch(undefined),
   /** True when the app made this voice, so it may delete it too. */
   designed: bool(false),
+  /** True when the voice was made for this character, by the app or by the visitor on the ElevenLabs site. */
+  own: bool(false),
 });
 
 export const CharacterSchema = z.object({

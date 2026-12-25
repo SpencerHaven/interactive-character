@@ -11,7 +11,7 @@ Thomas Aquinas is there from the start, in his cell at Saint-Jacques in Paris in
 You need [Node.js](https://nodejs.org) 20.12 or newer, and two keys:
 
 - **Claude** writes the replies and prepares new characters. Get a key at [platform.claude.com](https://platform.claude.com).
-- **ElevenLabs** gives the voices and accents, and writes down what you say. Get a key in your [ElevenLabs settings](https://elevenlabs.io/app/settings/api-keys). It needs access to text to speech, speech to text, and voices. Without this key the characters use your browser's own voice, which has no accent, and the microphone works only in Chrome, Edge and Safari.
+- **ElevenLabs** gives the voices and accents, and writes down what you say. Get a key in your [ElevenLabs settings](https://elevenlabs.io/app/settings/api-keys). If you limit what the key may do, allow text to speech, speech to text, voices, and reading your user details (that is how the app sees your plan). Without this key the characters use your browser's own voice, which has no accent, and the microphone works only in Chrome, Edge and Safari.
 
 Then:
 
@@ -37,7 +37,9 @@ You can also sign in to Claude without a key in the file:
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
 ```
 
-Both services charge for use. A reply costs a small amount for each; making a new character costs more, because it reads several web pages. The first conversation with a character also makes their voice, which takes up one of the voice slots of your ElevenLabs plan. If no slot is free, the closest ready-made voice is used.
+Both services charge for use. A reply costs a small amount for each; making a new character costs more, because it reads several web pages. The first conversation with a character also makes their voice, which takes up one of the voice slots of your ElevenLabs plan.
+
+The **free ElevenLabs plan** does not let an app make voices, so characters start with a ready-made voice and the wrong accent. You can make up to three yourself on the ElevenLabs site: click the character's name in the app, copy the description of their voice, use it in Voice Design, and save the voice under the character's name. They use it the next time you go in. On a paid plan the app makes the voices itself, also for characters who began with a ready-made one.
 
 ## Using it
 

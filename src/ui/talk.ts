@@ -25,7 +25,7 @@ export function talk(root: HTMLElement, stage: Stage | undefined, who: Shown, na
   const create = () => void createSheet(status, (c) => nav.open(c.id));
   root.replaceChildren(h('main', { class: 'talk' },
     h('header', {}, h('button', { class: 'round', 'aria-label': 'All characters', title: 'All characters', onclick: nav.home }, icon('back')),
-      h('button', { class: 'title', title: 'About them', onclick: () => aboutSheet(who) }, h('strong', {}, who.name), h('span', {}, [who.setting.place, who.setting.year].filter(Boolean).join(', '))),
+      h('button', { class: 'title', title: 'About them', onclick: () => aboutSheet(who, status) }, h('strong', {}, who.name), h('span', {}, [who.setting.place, who.setting.year].filter(Boolean).join(', '))),
       h('div', { class: 'tools' }, aloud, shown, h('button', { class: 'round', 'aria-label': 'Conversation so far', title: 'Conversation so far', onclick: () => { drawer.hidden = !drawer.hidden; log.scrollTop = 1e6; } }, icon('log')),
         h('button', { class: 'round', 'aria-label': 'Settings', title: 'Settings', onclick: () => void settingsSheet({ who, onNew: create, onRestart: () => void talker?.restart() }) }, icon('gear')))),
     bubble, h('footer', {}, caption, form, state), drawer, cover));
@@ -88,7 +88,7 @@ export function talk(root: HTMLElement, stage: Stage | undefined, who: Shown, na
       onMessages: lines, onError: notice, onPartial: (t) => { caption.textContent = t; },
       onMic: (on) => { mic.setAttribute('aria-pressed', String(on)); mic.title = on ? 'Turn the microphone off' : 'Talk with the microphone'; input.placeholder = on ? 'Just start talking, or type' : `Say something to ${who.name}`; },
     });
-    if (status?.eleven && !who.voice.ready) void api.prepareVoice(who.id).catch((e) => notice(`${e.message}`));
+    if (status?.eleven) void api.prepareVoice(who.id).then((v) => { who.voice = v; }).catch((e) => notice(`${e.message}`));
     const [, seen] = await Promise.all([c.open().catch((e) => notice(e.message)), stage?.show(who.look, who.scene).catch((e) => { console.error(e); notice('The 3D picture could not be made. You can still talk.'); return true; })]);
     if (gone || seen === false) return;
     if (stage) { stage.onFrame = frame; if (stage.performer) stage.performer.mouth = () => c.reply?.voice.mouth() ?? {}; stage.start(); void stage.portrait().then((b) => b && api.portrait(who.id, b)).catch(() => {}); }

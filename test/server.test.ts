@@ -99,6 +99,29 @@ test('if no voice can be made, the nearest ready-made one is used and never dele
   expect(voices.requests.some((r) => r.method === 'DELETE')).toBe(false);
 });
 
+test('on the free plan no voice is attempted, and a voice named after the character is used once there is one', async () => {
+  const eleven: Parameters<typeof fakeEleven>[0] = { plan: 'free', mine: [{ voice_id: 'library', name: 'Marco', category: 'professional', labels: { gender: 'male', accent: 'italian' } }] };
+  const { req, voices } = await setup(undefined, { eleven }), prepare = async () => (await req('POST', `${A}/voice`, {})).json(), spoken = async () => { await (await req('POST', `${A}/say`, { text: 'Peace.' })).text(); return voices.requests.at(-1)!.path; };
+  expect(await prepare()).toMatchObject({ ready: true, own: false });
+  expect(voices.requests.some((r) => r.path.startsWith('/v1/text-to-voice'))).toBe(false);
+  expect(await spoken()).toContain('/m1/'); // Not the library voice, which the free plan cannot use here.
+  eleven!.mine!.push({ voice_id: 'mine', name: 'St. Thomas Áquinas, take 2', category: 'generated' });
+  expect(await prepare()).toMatchObject({ own: true }); expect(await spoken()).toContain('/mine/');
+  eleven!.mine!.pop();
+  expect(await prepare()).toMatchObject({ own: false }); expect(await spoken()).toContain('/m1/');
+  await req('DELETE', A); expect(voices.requests.some((r) => r.method === 'DELETE')).toBe(false);
+});
+
+test('a stopgap voice gives way to a new one after an upgrade, and failing costs credits only once', async () => {
+  const eleven: Parameters<typeof fakeEleven>[0] = { plan: 'unknown' }, { req, voices, store } = await setup(undefined, { eleven });
+  await req('POST', `${A}/voice`, {}); await req('POST', `${A}/voice`, {});
+  expect(voices.requests.filter((r) => r.path.endsWith('/design')).length).toBe(1);
+  const later = await setup(undefined, { eleven: { plan: 'starter' } });
+  await later.store.put((await store.get('thomas-aquinas'))!);
+  expect(await (await later.req('POST', `${A}/voice`, {})).json()).toMatchObject({ own: true });
+  expect((await later.store.get('thomas-aquinas'))!.voice).toMatchObject({ voiceId: 'designed1', designed: true });
+});
+
 test('a new character is researched, built, given a voice and saved, and can be deleted for good', async () => {
   const { req, store, claude, voices } = await setup(creation);
   const out = await (await req('POST', '/api/characters', { name: 'Ada Lovelace' })).text();

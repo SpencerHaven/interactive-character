@@ -4,6 +4,9 @@ import type { Config } from './config';
 
 export class VoiceError extends Error { constructor(message: string, readonly status = 502) { super(message); } }
 
+/** Ends the name of every voice the app makes itself. */
+const TAG = '(Interactive Character)';
+
 export class Eleven {
   constructor(private cfg: Config, private fetcher: typeof fetch = fetch) {}
   get ready() { return !!this.cfg.elevenKey; }
@@ -23,16 +26,28 @@ export class Eleven {
     const made = await (await this.call('/v1/text-to-voice/design', { method: 'POST', body: JSON.stringify({ voice_description: described, ...(sample.length >= 100 ? { text: sample } : { auto_generate_text: true }) }) })).json() as { previews?: { generated_voice_id: string }[] };
     const pick = made.previews?.[0]?.generated_voice_id;
     if (!pick) throw new VoiceError('ElevenLabs made no voice from the description.');
-    const kept = await (await this.call('/v1/text-to-voice', { method: 'POST', body: JSON.stringify({ voice_name: `${c.name} (Interactive Character)`.slice(0, 100), voice_description: described, generated_voice_id: pick }) })).json() as { voice_id: string };
+    const kept = await (await this.call('/v1/text-to-voice', { method: 'POST', body: JSON.stringify({ voice_name: `${c.name.slice(0, 70)} ${TAG}`, voice_description: described, generated_voice_id: pick }) })).json() as { voice_id: string };
     return kept.voice_id;
   }
 
-  /** The nearest ready-made voice, for when a new one cannot be made (the plan's voice slots are full, say). */
-  async nearest(c: Character): Promise<string> {
-    const { voices = [] } = await (await this.call('/v1/voices')).json() as { voices?: { voice_id: string; labels?: Record<string, string>; category?: string }[] };
+  /** Whether the plan lets the app make a voice now. Undefined if the key may not look that up. */
+  async canMake(): Promise<{ free: boolean; can: boolean } | undefined> {
+    try {
+      const p = await (await this.call('/v1/user/subscription')).json() as { tier?: string; voice_slots_used?: number; voice_limit?: number };
+      if (!p.tier) return undefined;
+      const free = p.tier === 'free';
+      return { free, can: !free && (p.voice_slots_used ?? 0) < (p.voice_limit ?? Infinity) };
+    } catch { return undefined; }
+  }
+
+  async voices(): Promise<Voice[]> { return (await (await this.call('/v1/voices')).json() as { voices?: Voice[] }).voices ?? []; }
+
+  /** The nearest ready-made voice, for when a new one cannot be made. Voices added from the public library do not work through the API on the free plan. */
+  nearest(c: Character, all: Voice[], free: boolean): string {
+    const voices = free ? all.filter((v) => v.category === 'premade') : all;
     if (!voices.length) throw new VoiceError('There are no voices in this ElevenLabs account.');
     const wants = `${c.voice.accent} ${c.voice.description}`.toLowerCase(), age = c.look.age < 32 ? 'young' : c.look.age < 58 ? 'middle' : 'old';
-    const score = (v: (typeof voices)[number]) => {
+    const score = (v: Voice) => {
       const l = v.labels ?? {};
       return (l.gender === c.look.sex ? 10 : 0) + (l.accent && wants.includes(l.accent.toLowerCase()) ? 5 : l.accent === 'british' ? 1 : 0) + ((l.age ?? '').startsWith(age) ? 2 : 0) + (v.category === 'premade' ? 0.5 : 0);
     };
@@ -55,6 +70,14 @@ export class Eleven {
     return ((await (await this.call('/v1/speech-to-text', { method: 'POST', body: form, signal })).json()) as { text?: string }).text?.trim() ?? '';
   }
 }
+
+export interface Voice { voice_id: string; name?: string; labels?: Record<string, string>; category?: string }
+const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** A voice the visitor made for this character on the ElevenLabs site: one that carries their name. */
+export const namedFor = (c: Character, voices: Voice[]) => {
+  const who = ` ${plain(c.name)} `;
+  return voices.find((v) => v.category !== 'premade' && !v.name?.endsWith(TAG) && ` ${plain(v.name ?? '')} `.includes(who))?.voice_id;
+};
 
 function explain(status: number, body: string): string {
   let detail = '';
