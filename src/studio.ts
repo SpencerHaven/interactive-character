@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { LookSchema } from '../shared/spec';
+import { PIXEL } from './human/hair';
 import { buildHuman } from './human/human';
 import { Performer } from './human/performer';
 
@@ -17,7 +18,9 @@ if (q.scene) {
     if (q.act) stage.performer!.activity = q.act;
     Object.assign((stage as any).view, { yaw: q.yaw ?? 0, wantYaw: q.yaw ?? 0, zoom: q.zoom ?? 0, wantZoom: q.zoom ?? 0 });
     if (q.exposure) stage.exposure *= q.exposure;
+    if (q.only) { const sc = (stage as any).scene as THREE.Scene; if (q.only !== 'env') sc.environmentIntensity = 0; sc.traverse((o) => { const l = o as THREE.Light; if (l.isLight && l.name !== q.only) l.intensity = 0; }); }
     for (let i = 0; i < 47; i++) { stage.performer!.target.copy(stage.camera.position); stage.performer!.update(0.05); }
+    (stage.performer as any).nextBlink = Infinity; (stage.performer as any).blink = -1; if (q.face) stage.human!.setFace(q.face);
     stage.tick(0.05); (window as any).ready = true;
   }, (e) => { (window as any).failed = String(e?.stack ?? e); });
 } else studio();
@@ -40,7 +43,7 @@ buildHuman(look).then((human) => {
   (window as any).buildMs = performance.now() - t0;
   scene.add(human.root);
   if (q.pose) {
-    const p = new Performer(human, look); const t1 = performance.now(); if (!q.raw) p.settle(); console.warn('settle', Math.round(performance.now() - t1)); p.snap(q.pose); p.target.set(Math.sin(((q.a ?? 0) * Math.PI) / 180) * 2, 1.6, 2);
+    const p = new Performer(human, look); if (!q.raw) p.settle(); p.snap(q.pose); p.target.set(Math.sin(((q.a ?? 0) * Math.PI) / 180) * 2, 1.6, 2);
     for (let i = 0; i < 40; i++) p.update(0.05);
   }
   if (q.face) human.setFace(q.face);
@@ -49,6 +52,7 @@ buildHuman(look).then((human) => {
   const cam = new THREE.PerspectiveCamera(q.fov ?? 30, w / h, 0.05, 50);
   cam.position.set(Math.sin(a) * d, y + (q.up ?? 0.02), Math.cos(a) * d + 0.05); cam.lookAt(0, y, 0.03);
   (window as any).human = human;
+  PIXEL.value = 2 * Math.tan(cam.fov * Math.PI / 360) / h;
   r.render(scene, cam);
   (window as any).ready = true;
 }, (e) => { (window as any).failed = String(e?.stack ?? e); });

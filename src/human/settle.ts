@@ -216,7 +216,7 @@ export class Settler {
     };
     for (let step = 0; step < steps; step++) {
       const calm = step > steps * 0.7 ? 0.8 : 0.94;
-      if (step % 5 === 0) feel();
+      if (step % 9 === 0) feel();
       for (let i = 0; i < n; i++) if (free[i]) for (let k = 0; k < 3; k++) {
         const j = i * 3 + k, v = Math.max(-0.12, Math.min(0.12, (x[j] - prev[j]) * calm)); prev[j] = x[j]; x[j] += v - (k === 1 ? G : 0);
         if (s.hold[i]) x[j] += (home[j] - x[j]) * s.hold[i] * 0.5;
@@ -313,19 +313,28 @@ export class Settler {
 
   /** Loose cloth takes its movement from whatever it lies on. */
   private ride(x: Float32Array, si: Uint8Array, sw: Float32Array, next: number[][], s: Soft) {
-    const n = x.length / 3, near = new Near(this.p, this.count, 0.3), w: Map<number, number>[] = [];
+    // Weights are kept per bone in one table, since only a few bones matter.
+    const n = x.length / 3, near = new Near(this.p, this.count, 0.3), slot = new Map<number, number>(), bones: number[] = [];
+    const col = (b: number) => { let c = slot.get(b); if (c === undefined) { slot.set(b, c = bones.length); bones.push(b); } return c; };
+    si.forEach((b, i) => { if (sw[i]) col(b); }); s.rides!.forEach((ok, b) => { if (ok) col(b); });
+    const B = bones.length; let cur = new Float32Array(n * B);
     for (let i = 0; i < n; i++) {
-      const m = new Map<number, number>(), o = near.find(x[i * 3], x[i * 3 + 1], x[i * 3 + 2], 3);
+      const o = near.find(x[i * 3], x[i * 3 + 1], x[i * 3 + 2], 3);
       const d = o < 0 ? 1 : Math.hypot(x[i * 3] - this.p[o * 3], x[i * 3 + 1] - this.p[o * 3 + 1], x[i * 3 + 2] - this.p[o * 3 + 2]), k = s.hold[i] >= 1 ? 0 : Math.max(0, 1 - d / 0.9);
-      for (let j = 0; j < 4; j++) { if (sw[i * 4 + j]) m.set(si[i * 4 + j], (m.get(si[i * 4 + j]) ?? 0) + sw[i * 4 + j] * (1 - k)); if (o >= 0 && k && this.skinW[o * 4 + j] && s.rides![this.skinI[o * 4 + j]]) m.set(this.skinI[o * 4 + j], (m.get(this.skinI[o * 4 + j]) ?? 0) + this.skinW[o * 4 + j] * k); }
-      w.push(m);
+      for (let j = 0; j < 4; j++) {
+        if (sw[i * 4 + j]) cur[i * B + col(si[i * 4 + j])] += sw[i * 4 + j] * (1 - k);
+        if (o >= 0 && k && this.skinW[o * 4 + j] && s.rides![this.skinI[o * 4 + j]]) cur[i * B + col(this.skinI[o * 4 + j])] += this.skinW[o * 4 + j] * k;
+      }
     }
-    let cur = w;
-    for (let pass = 0; pass < 14; pass++) cur = cur.map((m, i) => { const o = new Map<number, number>(); for (const [b, v] of m) o.set(b, v * 0.4); for (const j of next[i]) for (const [b, v] of cur[j]) o.set(b, (o.get(b) ?? 0) + (v * 0.6) / next[i].length); return next[i].length ? o : m; });
-    cur.forEach((m, i) => {
-      const top = [...m].sort((a, b) => b[1] - a[1]).slice(0, 4), sum = top.reduce((a, b) => a + b[1], 0) || 1;
+    for (let pass = 0; pass < 14; pass++) {
+      const o = cur.slice();
+      for (let i = 0; i < n; i++) { const v = next[i]; if (!v.length) continue; for (let b = 0; b < B; b++) { let t = 0; for (let j = 0; j < v.length; j++) t += cur[v[j] * B + b]; o[i * B + b] = cur[i * B + b] * 0.4 + (t * 0.6) / v.length; } }
+      cur = o;
+    }
+    for (let i = 0; i < n; i++) {
+      const top = bones.map((b, c) => [b, cur[i * B + c]]).filter((t) => t[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 4), sum = top.reduce((a, b) => a + b[1], 0) || 1;
       for (let j = 0; j < 4; j++) { si[i * 4 + j] = top[j]?.[0] ?? 0; sw[i * 4 + j] = (top[j]?.[1] ?? 0) / sum; }
-    });
+    }
   }
 
   /** Things fastened to clothes go where the cloth went. `piece` is how many points move as one: all, for something rigid. */

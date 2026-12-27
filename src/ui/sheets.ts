@@ -14,7 +14,7 @@ export async function settingsSheet(o: { who?: Shown; onNew(): void; onRestart?(
   const pick = h('select', { onchange: () => change({ quality: pick.value as Quality }) }, ...(['high', 'medium', 'low'] as const).map((q) => h('option', { value: q, selected: settings.quality === q }, { high: 'High', medium: 'Medium', low: 'Low, for older computers' }[q])));
   const d = sheet('Settings', h('div', { class: 'body' },
     h('h3', {}, 'How they answer'), toggle('Speak aloud', 'Through your speakers or headphones', 'aloud'), toggle('Speech bubble', 'Their words, beside them, as they say them', 'bubble'),
-    h('h3', {}, 'The scene'), toggle('Background sound', 'Wind, fire, bells, whatever suits the place', 'ambience'), h('label', { class: 'row' }, h('span', {}, 'Picture quality', h('small', {}, 'Lower it if movement is not smooth')), pick),
+    h('h3', {}, 'The scene'), toggle('Background sound', 'Wind, fire, bells, whatever suits the place', 'ambience'), h('label', { class: 'row' }, h('span', {}, 'Picture quality', h('small', {}, 'Sharpness drops by itself if the computer falls behind')), pick),
     h('h3', {}, 'Characters'), h('div', { class: 'actions' }, h('button', { class: 'plain', onclick: () => { d.close(); o.onNew(); } }, 'Create a character'),
       o.who && o.onRestart && h('button', { class: 'plain', onclick: () => { d.close(); o.onRestart!(); } }, 'Start this conversation over')),
     h('h3', {}, 'Connections'), keys));

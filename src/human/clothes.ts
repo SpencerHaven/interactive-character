@@ -24,6 +24,8 @@ interface Pattern {
   oneShoulder?: boolean; padded?: number; gather?: number;
   /** Tailored to keep its shape rather than hang, 0 to 1. */
   firm?: number;
+  /** How closely a tailored sleeve keeps to the arm. */
+  close?: number;
 }
 
 /** Undergarments first. */
@@ -35,7 +37,7 @@ const FITTED: Partial<Record<Garment['type'], string>> = { kimono: 'mindfront_ki
   ruffled_dress: 'toigo_bodice_dress_with_lace_ruffle_skirt', mycenaean_tunic: 'wdg_mycenaean_tunic' };
 
 interface How { carried?: Piece['carried']; soft?: (src: Uint32Array, quads: Uint32Array) => Soft }
-const STIFF: Record<Garment['fabric'], number> = { wool: 0.5, linen: 0.4, cotton: 0.35, silk: 0.12, velvet: 0.6, brocade: 0.8, leather: 1, metal: 1, fur: 1 };
+const STIFF: Record<Garment['fabric'], number> = { wool: 0.5, linen: 0.4, cotton: 0.35, silk: 0.12, velvet: 0.6, brocade: 0.8, leather: 1, metal: 0.6, fur: 1 };
 
 const fold = (a: number, n: number, seed: number) =>
   Math.sin(a * n + 1.4 * Math.sin(a * 2 + seed) + seed * 3) * 0.62 + Math.sin(a * Math.round(n * 1.73) + 2 * Math.sin(a * 3 + seed * 2)) * 0.38;
@@ -153,19 +155,31 @@ export class Wardrobe {
       if (wa > 0.5) { pat[i * 2] = Math.atan2(q[1] - axis[i * 3 + 1], q[2] - axis[i * 3 + 2]) * 0.5; pat[i * 2 + 1] = along[i] * 2.2; }
       else { pat[i * 2] = a * 1.45; pat[i * 2 + 1] = q[1]; }
     }
+    // Beaten plate has none of the small hollows of the body beneath.
+    if (g.type === 'breastplate') for (let pass = 0; pass < 24; pass++) {
+      const sum = new Float32Array(n * 3), of = new Float32Array(n);
+      for (let f = 0; f < surf.faces.length; f += 8) {
+        const v = [surf.faces[f], surf.faces[f + 2], surf.faces[f + 4], surf.faces[f + 6]];
+        for (let j = 0; j < 3; j++) { const m = v.reduce((t, x) => t + p[x * 3 + j], 0) / 4; for (const x of v) sum[x * 3 + j] += m; }
+        for (const x of v) of[x]++;
+      }
+      for (let i = 0; i < n; i++) if (of[i] && arm[i] < 0.3) for (let j = 0; j < 3; j++) p[i * 3 + j] = sum[i * 3 + j] / of[i];
+    }
     const keep: number[] = [];
     for (let f = 0; f < surf.faces.length; f += 8) {
       const v = [surf.faces[f], surf.faces[f + 2], surf.faces[f + 4], surf.faces[f + 6]];
       if (v.some((x) => cut[x] > 0)) keep.push(...v);
     }
-    const { fabric } = g, hold = new Float32Array(n);
+    const fabric = opts.fabric ?? g.fabric, hold = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const y = base[i * 3 + 1], w = arm[i];
       // Held at the neck, at a belt, and where the skirt takes over.
-      hold[i] = Math.max(y < 0.95 ? 1 : 0, w < 0.3 ? c.firm ?? 0 : 0, c.belt !== undefined && w < 0.3 && y < c.belt ? 0.7 : 0, w < 0.3 ? Math.max(smooth(4.9, 5.7, y) * 0.8, smooth(2.2, 1, y) * 0.5, y > 3 ? smooth(0.6, 0.1, cut[i]) * 0.5 : 0) : 0, beltY !== undefined && w < 0.3 && Math.abs(surf.p[i * 3 + 1] - beltY) < 0.13 ? 1 : 0);
+      hold[i] = Math.max(y < 0.95 ? 1 : 0, w < 0.3 ? c.firm ?? 0 : 0, c.belt !== undefined && w < 0.3 && y < c.belt ? 0.7 : 0, w < 0.3 ? Math.max(smooth(4.9, 5.7, y) * 0.8, smooth(2.2, 1, y) * 0.5, y > 3 ? smooth(0.6, 0.1, cut[i]) * 0.5 : 0) : 0, beltY !== undefined && w < 0.3 && Math.abs(surf.p[i * 3 + 1] - beltY) < 0.13 ? 1 : 0,
+        // A tailored sleeve keeps its shape on the arm; only a wide one hangs.
+        c.close !== undefined ? c.close * smooth(0.3, 0.6, w) : 0);
     }
     const stiff = c.firm ? 1 : STIFF[fabric], ease = c.firm ? 1.035 : 1.03 + Math.min(0.22, 0.05 + loose * 0.09 + (c.folds ?? 0.4) * 0.08 + wide * 0.05);
-    this.emit(p, keep, cut, pat, this.cloth(g, opts), surf.skinIndex, surf.skinWeight, fabric === 'metal' ? { carried: 'loose' } : { soft: (src, quads) => ({
+    this.emit(p, keep, cut, pat, this.cloth(g, opts), surf.skinIndex, surf.skinWeight, fabric === 'metal' && opts.pattern !== 'mail' ? { carried: 'still' } : { soft: (src, quads) => ({
       quads, stiff, hold: Float32Array.from(src, (v) => hold[v]), from: src, worn: Uint8Array.from(src, (v) => +(cut[v] > 0)), deep: Uint8Array.from(src, (v) => +(cut[v] > (arm[v] > 0.4 ? 0.5 + wide * 3 : 0.3))), sleeve: Float32Array.from(src, (v) => arm[v]), slip: c.firm ? 0.1 : 0.12 + loose * 0.3, thick: 0.05,
       length: (a, b, now) => { const i = src[a] * 3, j = src[b] * 3, down = arm[src[a]] > 0.5 ? Math.abs(along[src[a]] - along[src[b]]) * 2.6 / (now || 1) : Math.abs(p[i + 1] - p[j + 1]) / (now || 1); return now * lerp(ease * (arm[src[a]] > 0.5 ? (c.firm ? 0.7 : 0.88) : 1), 1 + (ease - 1) * 0.45, clamp(down)); } }) });
     this.covers.push(c.skirt !== undefined ? (b, a, s) => Math.min(cutAt(b, a, s), 9) : cutAt);
@@ -265,7 +279,7 @@ export class Wardrobe {
     const sh = this.shell.shoulder + o.width, neckR = o.neck ?? 0.68, yN = this.y(5.92), hem = this.y(o.hem);
     if (this.inner === this.outer) this.inner = this.outer.clone();
     const seed = this.seed++, th = this.thick + 0.05, outer = this.outer.bridged().hang(0.9, this.y(4.6)), whole = o.front(0.5) === 0;
-    const across = 0.2, nu = 240, nv = o.hem > 2 ? 34 : 84, cols = whole ? nu : nu + 1;
+    const across = 0.2, nu = 200, nv = o.hem > 2 ? 30 : 66, cols = whole ? nu : nu + 1;
     // The cloth it is cut from: how far down each row is, and how far round, laid flat.
     const down: number[] = [], round = (s: number) => TAU * neckR * 0.95 + 3.7 * Math.min(s, 2.1) + (0.7 + 1.1 * o.folds) * Math.max(0, s - 2.1);
     const p = this.sheet(nu, nv, whole, (u, v) => {
@@ -444,6 +458,11 @@ export class Wardrobe {
 
   // ---- The garments ---------------------------------------------------------------------------------------------
 
+  /** Whether a tailored sleeve goes over the shirt, which then lies flat. */
+  under = false;
+  /** Whether a mail shirt goes over the tunic. */
+  mailed = false;
+
   async put(g: Garment) {
     const f = g.fullness, w = g.sleeves;
     const metal = (color: string) => clothMaterial({ color, fabric: 'metal' });
@@ -453,20 +472,20 @@ export class Wardrobe {
     switch (g.type) {
       case 'robe': return this.wear(g, { arms: 1.94, wide: w, hem: -9, neck: 0.64, vee: 4.7, veeSlope: 4, loose: 0.6 + f * 0.6, hang: 0.9, belt: f < 0.45 ? 2.35 : undefined, folds: 0.4 + f * 0.6, skirt: -7.7, flare: 0.2 + f * 0.25 });
       case 'habit': return this.wear(g, { arms: 1.94, wide: w, hem: -9, neck: 0.58, loose: 0.7 + f * 0.5, hang: 1, folds: 0.5 + f * 0.6, skirt: -7.8, flare: 0.25 + f * 0.2 });
-      case 'tunic': return this.wear(g, { arms: 0.35 + w * 1.6, wide: w * 0.3, hem: -9, neck: 0.7, loose: 0.5 + f * 0.5, hang: 0.85, belt: 2.25, folds: 0.4 + f * 0.6, skirt: -4.2, flare: 0.3 });
+      case 'tunic': return this.wear(g, { arms: 0.35 + w * 1.6, wide: w * 0.3, hem: -9, neck: 0.7, loose: 0.5 + f * 0.5, hang: 0.85, belt: 2.25, folds: this.mailed ? 0.1 : 0.4 + f * 0.6, skirt: this.mailed ? -3.2 : -4.2, flare: this.mailed ? 0.02 : 0.3 });
       case 'gown': return this.wear(g, { arms: 0.4 + w * 1.55, wide: w * 0.7, hem: -9, neck: 0.95, vee: 4.6, veeSlope: 1.5, loose: 0.15, hang: 0.15, firm: 0.02, belt: 2.4, folds: 0.25 + f * 0.6, skirt: -7.8, flare: 0.5 + f * 1.3, gather: 0.12 * f });
-      case 'shirt': return this.wear({ ...g, color: g.color }, { arms: 1.97, wide: w * 0.35, hem: -0.3, collar: 0.02, loose: 0.5 + f * 0.6, hang: 0.6, belt: 1.2, folds: 0.4 });
-      case 'doublet': this.wear(g, { arms: 1.95, wide: 0, hem: -0.2, collar: 0.05, loose: 0.25, hang: 0.1, padded: 0.12, firm: 0.06, folds: 0.05, gather: 0.18 * f }, { creases: 0.25 });
+      case 'shirt': return this.wear(g, { arms: 1.97, wide: this.under ? 0 : w * 0.35, close: this.under ? 0.6 : undefined, hem: -0.3, collar: 0.02, loose: this.under ? 0.12 : 0.5 + f * 0.6, hang: 0.6, belt: 1.2, folds: 0.4 });
+      case 'doublet': this.wear(g, { arms: 1.95, wide: 0, close: 0.35, hem: -0.2, collar: 0.05, loose: 0.25, hang: 0.1, padded: 0.12, firm: 0.06, folds: 0.05, gather: 0.18 * f }, { creases: 0.25 });
         this.seam(g, 5.6, 0);
         return this.buttons(5.4, 0.4, g.color2, 13, 0);
       case 'waistcoat': this.wear(g, { arms: 0.02, hem: 0.1, neck: 0.72, vee: 4.1, veeSlope: 2.3, loose: 0.15, hang: 0.25, firm: 0.06, folds: 0.05 }, { creases: 0.3 });
         this.seam(g, 4.05, 0.2);
         return this.buttons(3.9, 1, g.color2, 6, 0.09);
-      case 'coat': this.wear(g, { arms: 1.93, wide: w * 0.14, hem: -9, collar: 0, loose: 0.35 + f * 0.3, hang: 0.35, padded: 0.08, firm: 0.04, folds: 0.15 + f * 0.25, skirt: -4.6, flare: 0.5, open: coatOpen(0.26, 0.5) }, { creases: 0.35 });
+      case 'coat': this.wear(g, { arms: 1.93, wide: w * 0.14, close: 0.3 * (1 - w), hem: -9, collar: 0, loose: 0.35 + f * 0.3, hang: 0.35, padded: 0.08, firm: 0.04, folds: 0.15 + f * 0.25, skirt: -4.6, flare: 0.5, open: coatOpen(0.26, 0.5) }, { creases: 0.35 });
         return this.buttons(3.9, 1.2, g.color2, 6, 0.3);
-      case 'breastplate': this.wear(g, { arms: 0.02, hem: 1.5, neck: 0.72, loose: 0.6, hang: 0.4, padded: 0.03, folds: 0 }, { fabric: 'metal' });
+      case 'breastplate': this.wear(g, { arms: 0.02, hem: 1.5, neck: 0.72, loose: 1.4, hang: 0.75, padded: 0.03, folds: 0 }, { fabric: 'metal' });
         return;
-      case 'mail': return this.wear(g, { arms: 1.2 + w * 0.6, hem: -9, neck: 0.6, loose: 0.35, hang: 0.6, belt: 2.2, folds: 0.15, skirt: -3.6, flare: 0.15 }, { fabric: 'metal', pattern: 'mail' });
+      case 'mail': return this.wear(g, { arms: 1.2 + w * 0.6, hem: -9, neck: 0.6, loose: 0.45, hang: 0.6, belt: 2.2, folds: 0.15, skirt: -3.6, flare: 0.6 }, { fabric: 'metal', pattern: 'mail' });
       case 'scapular': return this.wear(g, { arms: 0.3, hem: -9, neck: 0.62, panel: 1.12, loose: 0.5, hang: 1, folds: 0.35, skirt: -7.2, flare: 0.2 });
       case 'toga': case 'himation': return this.toga(g);
       case 'cloak': return this.cape(g, { hem: -7.4, width: 0.78, folds: 0.6 + f * 0.6, front: (t) => 0.16 + 1.02 * smooth(0.04, 0.32, t), neck: 0.66 });
@@ -625,6 +644,10 @@ export async function dress(look: Look, body: Body): Promise<Wardrobe> {
   // Nobody appears undressed: something with a body to it is always worn.
   const whole = ['robe', 'habit', 'tunic', 'gown', 'shirt', 'doublet', 'coat', ...Object.keys(FITTED)];
   if (!outfit.some((g) => whole.includes(g.type))) outfit.unshift({ type: 'tunic', color: '#b9a789', color2: '#6b4a2a', fabric: 'linen', pattern: 'plain', sleeves: 0.6, fullness: 0.4 });
+  // A ready-made suit or dress comes with what is worn beneath it.
+  if (outfit.some((g) => FITTED[g.type])) outfit = outfit.filter((g) => !['robe', 'habit', 'tunic', 'gown', 'shirt', 'waistcoat', 'doublet', 'cravat', 'collar'].includes(g.type));
+  w.mailed = outfit.some((g) => g.type === 'mail');
+  w.under = outfit.some((g) => g.type === 'doublet' || g.type === 'coat');
   outfit.sort((a, b) => ORDER.indexOf(a.type) - ORDER.indexOf(b.type));
   if (!outfit.some((g) => ['robe', 'habit', 'gown', 'tunic', 'coat', ...Object.keys(FITTED)].includes(g.type)) || outfit.some((g) => ['shirt', 'doublet', 'coat'].includes(g.type) && !outfit.some((o) => ['robe', 'habit', 'gown'].includes(o.type))))
     w.wear({ type: 'shirt', color: '#2f2a26', color2: '#2f2a26', fabric: 'wool', pattern: 'plain', sleeves: 0, fullness: 0 },

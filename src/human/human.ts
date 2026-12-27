@@ -6,7 +6,7 @@ import { faceMorphs, fitGeometry, quadNormals, S, surfaceGeometry, type Built, t
 import { smoothSurface } from './surface';
 import { dress } from './clothes';
 import { AXIS_Z } from './drape';
-import { growHair } from './hair';
+import { growHair, type HairSet } from './hair';
 import { hairUnder, headwear } from './head';
 import { eyeMaterials, loadTexture, skinMaterial } from './materials';
 import { loadIndex, loadPack, type Pack } from './pack';
@@ -88,11 +88,11 @@ export async function buildHuman(look: Look): Promise<Human> {
     headBone.add(o);
   }
   const face = surfaceGeometry({ ...whole, faces: whole.faces.subarray(0, cut) }, morphs, normals);
-  shadeUnderHair(face, hair.tint, look);
+  shadeSkin(face, hair, look);
   skin.vertexColors = true;
   add(face.geometry, skin, true);
   const below = surfaceGeometry({ ...whole, faces: whole.faces.subarray(cut) }, undefined, normals);
-  shadeUnderHair(below, hair.tint, look);
+  shadeSkin(below, hair, look);
   add(below.geometry, skin);
 
   const eyeMap = await loadTexture(index.eyes[look.eyes] ?? index.eyes.brown);
@@ -134,15 +134,15 @@ export async function buildHuman(look: Look): Promise<Human> {
   };
 }
 
-/** Colours the skin where hair roots show through. */
-function shadeUnderHair(built: Built, tint: Float32Array, look: Look) {
-  const c = new Float32Array(built.source.length * 3);
+/** Colours the skin where hair roots show through and where blood lies close beneath, and marks where it shines. */
+function shadeSkin(built: Built, { tint, flush, oil }: HairSet, look: Look) {
+  const c = new Float32Array(built.source.length * 3), shine = new Float32Array(built.source.length);
   const tone = new THREE.Color(look.hair.style === 'bald' ? look.beard.color : look.hair.color).lerp(new THREE.Color('#b9b2a8'), look.hair.grey * 0.6);
   built.source.forEach((v, i) => {
-    const t = tint[v];
-    c[i * 3] = 1 - t + t * (0.25 + tone.r * 0.6); c[i * 3 + 1] = 1 - t + t * (0.25 + tone.g * 0.6); c[i * 3 + 2] = 1 - t + t * (0.25 + tone.b * 0.6);
+    const t = tint[v], f = flush[v]; shine[i] = oil[v];
+    c[i * 3] = 1 - t + t * (0.25 + tone.r * 0.6); c[i * 3] *= 1 + 0.04 * f; c[i * 3 + 1] = 1 - t + t * (0.25 + tone.g * 0.6); c[i * 3 + 1] *= 1 - 0.15 * f; c[i * 3 + 2] = 1 - t + t * (0.25 + tone.b * 0.6); c[i * 3 + 2] *= 1 - 0.13 * f;
   });
-  built.geometry.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  built.geometry.setAttribute('color', new THREE.BufferAttribute(c, 3)); built.geometry.setAttribute('oil', new THREE.BufferAttribute(shine, 1));
 }
 
 /** Faces that move with the expression, apart from those that never do: only the first kind needs morph targets. */

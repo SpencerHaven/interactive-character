@@ -30,7 +30,7 @@ export async function skinMaterial(look: Look): Promise<THREE.MeshPhysicalMateri
   const age = look.age < 34 ? 'young' : look.age < 60 ? 'middleage' : 'old';
   const map = await loadTexture(index.skins[`${age}_${race}_${look.sex}`]);
   const m = new THREE.MeshPhysicalMaterial({
-    map, bumpMap: map, bumpScale: 3.6, roughness: 0.56, specularIntensity: 0.55,
+    map, bumpMap: map, bumpScale: 3.6, roughness: 0.52, specularIntensity: 0.6,
     sheen: 0.12, sheenRoughness: 0.6, sheenColor: new THREE.Color('#ffd9c4'),
   });
   // Shift the photograph's tone toward the requested one, in linear light, without losing its detail.
@@ -52,13 +52,13 @@ float vnoise(vec3 p){
 /** Light scattering under the skin (red bleeds furthest past the shadow edge), plus pores finer than the photograph holds. */
 function patchSkin(m: THREE.MeshPhysicalMaterial) {
   m.onBeforeCompile = (s) => {
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRest;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position;');
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRest; attribute float oil; varying float vOil;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRest = position; vOil = oil;');
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vRest;\n${NOISE}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vRest; varying float vOil;\n${NOISE}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         float blotch = vnoise(vRest * 60.) * .6 + vnoise(vRest * 140.) * .4;
-        roughnessFactor = clamp(roughnessFactor + (blotch - .5) * .16, .3, 1.);`)
+        roughnessFactor = clamp(roughnessFactor + (blotch - .5) * .16 - vOil * .2, .26, 1.);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
           float px = length(fwidth(vRest));
@@ -88,15 +88,21 @@ const IRIS: Record<Look['eyes'], string> = { blackbrown: '#3a2417', darkbrown: '
   blue: '#5f86a8', lightblue: '#8fb2c8', deepblue: '#3f6a9c', bluegreen: '#5f9090' };
 
 export function eyeMaterials(map: THREE.Texture, colour: Look['eyes']) {
-  const ball = new THREE.MeshPhysicalMaterial({ map, color: '#f1ebe6', roughness: 0.28, specularIntensity: 0.4, envMapIntensity: 0.7 });
+  const ball = new THREE.MeshPhysicalMaterial({ map, color: '#e6ddd6', roughness: 0.35, specularIntensity: 0.3, envMapIntensity: 0.6 });
   // The iris textures are painted dark; lift the iris and leave the white of the eye alone.
   ball.onBeforeCompile = (s) => {
-    s.uniforms.iris = { value: new THREE.Color(IRIS[colour]).multiplyScalar(1.1) };
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 iris;').replace('#include <map_fragment>', `#include <map_fragment>
+    // Pale eyes glow if left bright; dark ones need some light to show they have an iris at all.
+    const tone = new THREE.Color(IRIS[colour]), l = 0.21 * tone.r + 0.72 * tone.g + 0.07 * tone.b; if (tone.r < Math.max(tone.g, tone.b)) tone.lerp(new THREE.Color(l, l, l), 0.4);
+    s.uniforms.iris = { value: tone.multiplyScalar(Math.min(1.7, Math.max(0.36, 0.085 / l))) };
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vEye;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvEye = position / .0125;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 iris; varying vec3 vEye;').replace('#include <map_fragment>', `#include <map_fragment>
       float lum = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
-      diffuseColor.rgb = mix(iris * smoothstep(.003, .035, lum) * (.75 + lum * 12.), diffuseColor.rgb, smoothstep(.1, .4, lum));`);
+      diffuseColor.rgb = mix(iris * smoothstep(.003, .035, lum) * (.75 + lum * 12.), diffuseColor.rgb, smoothstep(.1, .4, lum));
+      // The upper lid and the corners keep light off the ball.
+      diffuseColor.rgb *= (1. - .42 * smoothstep(0., .5, vEye.y)) * (1. - .45 * smoothstep(.45, .95, abs(vEye.x)));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1., .82, .78), smoothstep(.4, .9, abs(vEye.x)) * smoothstep(.1, .4, lum));`);
   };
-  const cornea = new THREE.MeshPhysicalMaterial({ color: '#000000', roughness: 0.02, metalness: 0, transparent: true, opacity: 0.16,
-    specularIntensity: 1, envMapIntensity: 1.2, clearcoat: 1, clearcoatRoughness: 0.02, depthWrite: false });
+  // Nothing but its reflections: the window or lamp shining in the eye is what makes it look alive.
+  const cornea = new THREE.MeshPhysicalMaterial({ color: '#000000', roughness: 0.09, metalness: 0, transparent: true, blending: THREE.AdditiveBlending, specularIntensity: 1, envMapIntensity: 0.9, depthWrite: false });
   return { ball, cornea };
 }

@@ -55,7 +55,7 @@ export class Performer {
   readonly target = V(0, 1.6, 2);
   private t = 0;
   private bind = new Map<string, THREE.Vector3>();
-  private arms: Record<Side, { upper: THREE.Vector3; lower: THREE.Vector3; hinge: THREE.Vector3; fingers: THREE.Vector3; palm: THREE.Vector3; a: number; b: number }>;
+  private arms: Record<Side, { upper: THREE.Vector3; lower: THREE.Vector3; hinge: THREE.Vector3; fingers: THREE.Vector3; palm: THREE.Vector3; a: number; b: number; /** Turn that lays each finger alongside the middle one; the body is modelled with them splayed. */ close: number[] }>;
   private now: Pose; private from: Pose; private to: Pose;
   private move = { at: 0, for: 1 };
   private nextGesture = 0; private nextBlink = 2; private blink = -1;
@@ -74,7 +74,9 @@ export class Performer {
       const fingers = at('finger3-1').clone().sub(W).normalize();
       const across = at('finger2-1').clone().sub(at('finger5-1'));
       const palm = V().crossVectors(across, fingers).normalize().multiplyScalar(s === 'L' ? -1 : 1);
-      return { upper, lower, hinge: V().crossVectors(upper, lower).normalize(), fingers, palm, a, b };
+      const way = (i: number) => at(`finger${i}-2`).clone().sub(at(`finger${i}-1`)).projectOnPlane(palm).normalize(), middle = way(3);
+      const close = [0, 1, 2, 3, 4, 5].map((i) => { if (i < 1) return 0; const d = way(i); return Math.atan2(V().crossVectors(d, middle).dot(palm), d.dot(middle)); });
+      return { close, upper, lower, hinge: V().crossVectors(upper, lower).normalize(), fingers, palm, a, b };
     };
     this.arms = { L: arm('L'), R: arm('R') };
     const lively = ['fierce', 'amused', 'proud', 'curious'].includes(look.mood);
@@ -131,7 +133,7 @@ export class Performer {
     turn('spine03', this.lean * 0.5 + wander(t * 0.7, 3) * 0.008, wander(t * 0.5, 4) * 0.03, -wander(t * 0.45, 2) * 0.01);
     turn('spine02', this.lean * 0.5 - breath * 0.006, wander(t * 0.6, 5) * 0.015, 0);
     turn('spine01', -0.006 * breath, 0, 0);
-    for (const s of ['L', 'R'] as Side[]) turn(`clavicle.${s}`, 0, 0, (s === 'L' ? 1 : -1) * (0.012 * breath + 0.01));
+    for (const s of ['L', 'R'] as Side[]) turn(`clavicle.${s}`, 0, 0, (s === 'L' ? 1 : -1) * (0.012 * breath - 0.1));
 
     this.gaze(dt);
     B.get('spine05')!.updateMatrixWorld(true);
@@ -208,9 +210,12 @@ export class Performer {
       const teach = h.curl > 0.8 && i === 2, c = teach ? 0.12 : h.curl * (0.55 + 0.12 * i) * (j === 1 ? 0.7 : 0.95);
       const b = B.get(`finger${i}-${j}.${s}`);
       b?.quaternion.setFromAxisAngle(hingeF, -c);
-      if (j === 1) b?.quaternion.premultiply(this.q.b.setFromAxisAngle(A.palm, sign * (3.4 - i) * (0.05 + 0.06 * (h.spread ?? 0))));
+      if (j === 1) b?.quaternion.premultiply(this.q.b.setFromAxisAngle(A.palm, A.close[i] * (0.92 - 0.55 * (h.spread ?? 0))));
     }
-    for (let j = 1; j <= 3; j++) B.get(`finger1-${j}.${s}`)?.quaternion.setFromAxisAngle(hingeF, -h.curl * (j === 1 ? 0.12 : 0.32));
+    for (let j = 1; j <= 3; j++) {
+      const t = B.get(`finger1-${j}.${s}`); t?.quaternion.setFromAxisAngle(hingeF, -h.curl * (j === 1 ? 0.12 : 0.32));
+      if (j === 1) t?.quaternion.premultiply(this.q.b.setFromAxisAngle(A.palm, A.close[1] * 0.35 * (1 - (h.spread ?? 0))));
+    }
   }
 
   private expression(dt: number) {
