@@ -1,0 +1,36 @@
+{
+  "name": "interactive-character",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Talk with historical figures, rendered in 3D in the time and place they lived.",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build",
+    "start": "vite build --logLevel warn && node --import tsx server/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@fontsource/alegreya": "^5.3.1",
+    "@fontsource/alegreya-sans": "^5.3.1",
+    "@hono/node-server": "^2.2.0",
+    "@ricky0123/vad-web": "^0.0.31",
+    "hono": "^5.0.5",
+    "onnxruntime-web": "^1.31.1",
+    "three": "^0.188.0",
+    "tsx": "^4.23.16",
+    "vite": "^8.4.6",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
