@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import type { Look, Scene } from '../shared/spec';
 import { buildHuman, type Human } from './human/human';
-import { PIXEL } from './human/hair';
+import { PIXEL, setHairDetail } from './human/hair';
 import { Performer } from './human/performer';
 import { buildWorld, type World } from './world/world';
 
@@ -79,7 +79,7 @@ export class Stage {
     this.resize(); this.orbit();
   }
 
-  setQuality(q: Quality) { if (q !== this.quality) { this.quality = q; this.detail = 1; this.resize(); } }
+  setQuality(q: Quality) { if (q !== this.quality) { this.quality = q; this.detail = 1; setHairDetail({ low: 0.45, medium: 0.75, high: 1 }[q]); this.resize(); } }
 
   /** Share of the chosen resolution in use: lowered by itself on a computer that cannot keep up, or that slows as it warms. */
   private detail = 1; private times: number[] = [];
@@ -142,7 +142,7 @@ export class Stage {
     // A soft portrait light from the direction of the real one, scaled to how bright the place is.
     const { key } = world, power = Math.max(level, 0.02), at = new THREE.Vector3(0, human.eyeY - 0.12, 0);
     const main = new THREE.SpotLight(key.color, power * 200 * key.power, 0, 0.42, 0.9, 2);
-    main.position.copy(key.from).normalize().multiplyScalar(3.4).setY(key.from.y); main.target.position.copy(at); main.castShadow = true;
+    main.position.copy(key.from).normalize().multiplyScalar(3.4).setY(key.from.y); main.target.position.copy(at); main.castShadow = true; main.shadow.autoUpdate = false; main.shadow.needsUpdate = true; this.shadow = main.shadow;
     main.shadow.mapSize.set(2048, 2048); main.shadow.bias = -0.0003; main.shadow.normalBias = 0.004; main.shadow.radius = 5; main.shadow.camera.near = 1; main.shadow.camera.far = 8;
     const rim = new THREE.SpotLight(new THREE.Color(key.color).lerp(new THREE.Color('#cfe0ff'), 0.5), power * 26, 0, 0.5, 1, 2);
     rim.position.set(-Math.sign(key.from.x) * 1.7, 2.5, -1.9); rim.target.position.copy(at);
@@ -205,7 +205,10 @@ export class Stage {
   }
 
   private time = 0;
+  /** The character's own shadow, drawn afresh every other picture. */
+  private shadow?: THREE.LightShadow; private odd = false;
   private draw(dt: number) {
+    if (this.shadow && (this.odd = !this.odd)) this.shadow.needsUpdate = true;
     const v = this.view, k = 1 - Math.exp(-dt * 6), t = (this.time += dt), cam = this.camera, r = this.renderer;
     v.yaw += (v.wantYaw - v.yaw) * k; v.pitch += (v.wantPitch - v.pitch) * k; v.zoom += (v.wantZoom - v.zoom) * k; this.offsetNow += (this.offset - this.offsetNow) * k;
     // Narrow screens stand further back so the shoulders still fit.

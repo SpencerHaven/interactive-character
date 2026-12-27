@@ -409,16 +409,26 @@ function tiedHair(kind: string, at: V3, o: { color: string; grey: number; seed: 
 /** Size of a pixel at a distance of one metre, kept up to date by whoever draws the picture. */
 export const PIXEL = { value: 0.0005 };
 
+/** How many of the strands are drawn, 0 to 1, and how much broader each is to make up for the missing ones. */
+const SHARE = { value: 1 }, BROAD = { value: 1 }, SHADOW_BROAD = { value: 2.2 };
+export function setHairDetail(share: number) { SHARE.value = share; BROAD.value = 1 / Math.sqrt(share); }
+
+/** Strands come in no order, so the first of them are an even sample. Shadows need only a few, drawn broader. `always` counts index entries never left out. */
+function thin(mesh: THREE.Mesh, always = 0) {
+  const g = mesh.geometry, all = g.getIndex()!.count, draw = (share: number) => g.setDrawRange(0, Math.min(all, Math.max(always, Math.ceil((all * share) / 6) * 6)));
+  mesh.onBeforeRender = () => draw(SHARE.value); mesh.onBeforeShadow = () => draw(0.22);
+}
+
 /** Widens each strand toward the camera, and lights it as a thin cylinder rather than a flat strip. */
 function strandMaterial(offsets?: THREE.DataTexture): { material: THREE.Material; depth: THREE.Material } {
-  const vertex = (s: { vertexShader: string; uniforms: any }) => {
-    s.uniforms.pixel = PIXEL;
+  const vertex = (s: { vertexShader: string; uniforms: any }, broad: { value: number }) => {
+    s.uniforms.pixel = PIXEL; s.uniforms.broad = broad;
     // Beards and brows are coarser and duller than the hair of the head.
     s.uniforms.gloss = { value: offsets ? 0.35 : 1 };
     if (offsets) s.uniforms.offsets = { value: offsets };
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>
-        attribute vec3 along; attribute vec4 info; varying vec3 vAlong; varying float vT; varying float vCover; uniform float pixel;
+        attribute vec3 along; attribute vec4 info; varying vec3 vAlong; varying float vT; varying float vCover; uniform float pixel, broad;
         ${offsets ? 'uniform sampler2D offsets;' : ''}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         ${offsets ? 'int root = int(info.z + .5); transformed += texelFetch(offsets, ivec2(root % 128, root / 128), 0).xyz;' : ''}
@@ -426,14 +436,14 @@ function strandMaterial(offsets?: THREE.DataTexture): { material: THREE.Material
       .replace('#include <project_vertex>', `vec4 mvPosition = modelViewMatrix * vec4(transformed, 1.);
         vec3 sideways = cross(vAlong, isPerspective() ? normalize(-mvPosition.xyz) : vec3(0., 0., 1.));
         // A strand is never drawn thinner than a pixel, which would break it into dots: it turns fainter instead.
-        float half_ = abs(info.x), least = isPerspective() ? -mvPosition.z * pixel * .55 : half_; vCover = clamp(half_ / max(least, 1e-7), 0., 1.);
+        float half_ = abs(info.x) * broad, least = isPerspective() ? -mvPosition.z * pixel * .55 : half_; vCover = clamp(half_ / max(least, 1e-7), 0., 1.);
         mvPosition.xyz += normalize(sideways + vec3(1e-5)) * sign(info.x) * max(half_, least);
         gl_Position = projectionMatrix * mvPosition;`)
       .replace('void main() {', 'bool isPerspective(){ return projectionMatrix[2][3] == -1.; }\nvoid main() {');
   };
   const material = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.5, side: THREE.DoubleSide, envMapIntensity: 0.55, specularIntensity: offsets ? 0.3 : 0.8, alphaToCoverage: true });
   material.onBeforeCompile = (s) => {
-    vertex(s);
+    vertex(s, BROAD);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vAlong; varying float vT; varying float vCover; uniform float gloss;')
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(.42, 1.08, smoothstep(0., .6, vT));\ndiffuseColor.a = clamp(vCover * 1.4 * (1. - smoothstep(.8, 1., vT) * .6) * (.4 + .6 * smoothstep(0., .035, vT)), 0., 1.);')
@@ -450,7 +460,7 @@ function strandMaterial(offsets?: THREE.DataTexture): { material: THREE.Material
         .replace('reflectedLight.directSpecular += irradiance * specularBRDF * material.multiScatteringCompensation;', ''));
   };
   const depth = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide });
-  depth.onBeforeCompile = vertex;
+  depth.onBeforeCompile = (s) => vertex(s, SHADOW_BROAD);
   return { material, depth };
 }
 
@@ -476,16 +486,16 @@ export function growHair(look: Look, body: Body, surf: Surface, normals: Float32
   const mask = style ? (p: V3) => style.mask(p) * clear(p) : () => 0;
   if (style) {
     const color = name.endsWith('wig') && look.hair.color === '#3a2a1e' ? '#d8d2c6' : look.hair.color;
-    const roots = scatter(surf, base, normals, mask, Math.round(style.count * (hat === 'cap' ? 0.7 : 1.4)), rng(seed));
+    const roots = scatter(surf, base, normals, mask, Math.round(style.count * (hat === 'cap' ? 0.55 : 1.05)), rng(seed));
     if (roots.p.length) {
-      const width = style.width ?? (style.points > 14 ? 0.00038 : 0.00025), geos = [grow({ roots, style, seed: seed + 1, color, grey: look.hair.grey, width, ...shape })];
+      const width = style.width ?? (style.points > 14 ? 0.00042 : 0.00028), geos = [grow({ roots, style, seed: seed + 1, color, grey: look.hair.grey, width, ...shape })];
       if (style.tie && hat !== 'cap') {
         const k = roots.p[0], q = roots.base[0], tied = tiedHair(name, style.tie.map((x, i) => x + k[i] - q[i]) as V3, { color, grey: look.hair.grey, seed: seed + 6, out });
         if (tied) geos.push(tied);
       }
       for (const geo of geos) {
         const { material, depth } = strandMaterial(), mesh = new THREE.Mesh(geo, material);
-        mesh.customDepthMaterial = depth; mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
+        thin(mesh); mesh.customDepthMaterial = depth; mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
         scalp.push(mesh);
       }
     }
@@ -494,9 +504,9 @@ export function growHair(look: Look, body: Body, surf: Surface, normals: Float32
   // Beard and brows share one mesh that follows the moving face.
   const bearded = look.beard.style;
   const parts: { roots: Roots; geo: THREE.BufferGeometry }[] = [];
-  const bLen = BEARD_LENGTH[bearded];
+  const bLen = BEARD_LENGTH[bearded]; let brows = 0;
   if (bLen) {
-    const count = { stubble: 9000, short: 18000, full: 19000, long: 16000, mutton_chops: 12000, chin_curtain: 12000 }[bearded as string] ?? 6000;
+    const count = { stubble: 8000, short: 14000, full: 15000, long: 13000, mutton_chops: 9000, chin_curtain: 9000 }[bearded as string] ?? 6000;
     const roots = scatter(surf, base, normals, (p) => beardMask(bearded, p), count, rng(seed + 2));
     const long = bearded === 'long';
     const comb = (p: V3): V3 => {
@@ -520,9 +530,10 @@ export function growHair(look: Look, body: Body, surf: Surface, normals: Float32
     const geo = grow({ roots, seed: seed + 5, color: name.endsWith('wig') ? '#5a4636' : browColor, grey: look.hair.grey * 0.5, width: 0.00015, ...shape, beard: true,
       style: { mask: () => 1, length: (p, r) => (Math.abs(p[0]) < 0.14 ? 0.07 : 0.1) * (0.7 + 0.5 * r) * (0.8 + look.brows * 0.5) * (1 - 0.45 * smooth(0.34, 0.54, Math.abs(p[0]))),
         comb: (p) => norm([Math.sign(p[0]), Math.abs(p[0]) < 0.17 ? 0.9 : Math.abs(p[0]) < 0.36 ? 0.18 : -0.45, 0]), lift: 0.22, hold: 0.9, gravity: 0, clump: 0.25, count: 0, points: 4, frizz: 0.08 } });
-    parts.push({ roots, geo });
+    // First, so they are the last to be thinned out.
+    parts.unshift({ roots, geo }); brows = geo.getIndex()!.count;
   }
-  const face = parts.length ? faceStrands(parts, surf, morphs) : undefined;
+  const face = parts.length ? faceStrands(parts, surf, morphs, brows) : undefined;
 
   const tint = new Float32Array(surf.p.length / 3);
   const beardShade = { none: 0, stubble: 0.4 }[bearded as string] ?? 0.6;
@@ -543,7 +554,7 @@ export function growHair(look: Look, body: Body, surf: Surface, normals: Float32
   return { scalp, face, tint, flush, oil };
 }
 
-function faceStrands(parts: { roots: Roots; geo: THREE.BufferGeometry }[], surf: Surface, morphs: FaceMorphs): Strands {
+function faceStrands(parts: { roots: Roots; geo: THREE.BufferGeometry }[], surf: Surface, morphs: FaceMorphs, brows: number): Strands {
   const n = parts.reduce((s, p) => s + p.roots.p.length, 0);
   const rows = Math.ceil(n / 128), data = new Float32Array(rows * 128 * 4);
   const tex = new THREE.DataTexture(data, 128, rows, THREE.RGBAFormat, THREE.FloatType);
@@ -582,7 +593,7 @@ function faceStrands(parts: { roots: Roots; geo: THREE.BufferGeometry }[], surf:
   geo.setIndex(index);
   const { material, depth } = strandMaterial(tex);
   const mesh = new THREE.Mesh(geo, material);
-  mesh.customDepthMaterial = depth;
+  mesh.customDepthMaterial = depth; thin(mesh, brows);
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   return {
