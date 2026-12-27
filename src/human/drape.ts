@@ -54,8 +54,8 @@ export class Field {
     for (const mean of [false, true, true, true, true]) { pass(mean ? da + 2 : da, 1, mean); pass(dh, 0, mean); }
     return f;
   }
-  /** Cloth falling straight from what is above, drawn in at a belt when there is one. */
-  hang(amount: number, from = 5, belt?: number) {
+  /** Cloth falling from what is above, drawn in at a belt when there is one. `draw` is how much it narrows on the way down. */
+  hang(amount: number, from = 5, belt?: number, draw = 0.004) {
     const f = this.clone();
     for (let a = 0; a < A; a++) {
       let max = 0;
@@ -63,7 +63,7 @@ export class Field {
         const y = this.y(h), own = this.r[h * A + a];
         if (y > from) continue;
         if (belt !== undefined && Math.abs(y - belt) < 0.1) max = own;
-        max = Math.max(own, max - 0.004);
+        max = Math.max(own, max - draw);
         f.r[h * A + a] = lerp(own, max, amount);
       }
     }
@@ -148,7 +148,8 @@ export function shellOf(body: Body): Shell {
     for (let i = 0; i < n; i++) if (count[i] && arm[i] > 0.05) for (let j = 0; j < size; j++) data[i * size + j] = data[i * size + j] * 0.4 + (sum[i * size + j] / count[i]) * 0.6;
   }
   const field = new Field();
-  for (let i = 0; i < n; i++) if (arm[i] < 0.4) field.cover([surf.p[i * 3], surf.p[i * 3 + 1], surf.p[i * 3 + 2]]);
+  // The shoulders are left out: they are wider than the chest, and cloth would hang from them clear of the ribs.
+  for (let i = 0; i < n; i++) if (arm[i] < 0.1) field.cover([surf.p[i * 3], surf.p[i * 3 + 1], surf.p[i * 3 + 2]]);
   field.fill();
 
   const cell = 0.16, G = 48, hi = new Float32Array(G * G).fill(-9);

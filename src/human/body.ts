@@ -88,10 +88,43 @@ export function applyTarget(t: Pack<TargetTable>, name: string, w: number, p: Fl
   }
 }
 
+const ease = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+/**
+ * The modelled men stand with their chests thrown out in two rounded halves, which under cloth looks like a bust.
+ * This sets the chest back until it is level across and no further forward than the belly, and draws in the sides below
+ * the armpits, which otherwise swell out past the arms.
+ */
+function flattenChest(p: Float32Array, amount: number) {
+  for (let i = 0; i < p.length; i += 3) {
+    const x = Math.abs(p[i]), y = p[i + 1], z = p[i + 2];
+    const k = ease(3.7, 4.5, y) * ease(5.5, 4.8, y) * ease(0.3, 1.1, z) * ease(1.9, 1.2, x);
+    const side = ease(2.6, 3.7, y) * ease(5, 4.5, y) * ease(0.6, 1.4, x) * ease(2.2, 1.6, x);
+    if (side) p[i] -= Math.sign(p[i]) * amount * 0.26 * side;
+    if (k) p[i + 2] -= amount * k * (0.06 + 0.16 * ease(0.1, 0.7, x));
+  }
+}
+
+/**
+ * As modelled, the skin round the armpit partly follows the arm, so lowering the arm pinches the chest in there and leaves
+ * the ribs below standing out. This makes the change from trunk to arm sharper, so the trunk keeps its shape.
+ */
+function freeChest({ bones, positions: q, skinIndex, skinWeight }: Base) {
+  const isArm = bones.map((b) => /^(upperarm|lowerarm)/.test(b.name)), out = skinWeight.slice();
+  for (let i = 0; i < q.length / 3; i++) {
+    const at = ease(5.7, 5.2, q[i * 3 + 1]); if (!at) continue;
+    let arm = 0, all = 0; for (let j = 0; j < 4; j++) { const w = skinWeight[i * 4 + j]; all += w; if (isArm[skinIndex[i * 4 + j]]) arm += w; }
+    if (arm < 1e-4 || arm > all - 1e-4) continue;
+    const a = arm / all, to = a + (ease(0.25, 0.85, a) - a) * at;
+    for (let j = 0; j < 4; j++) out[i * 4 + j] *= isArm[skinIndex[i * 4 + j]] ? to / a : (1 - to) / (1 - a);
+  }
+  return out;
+}
+
 export async function solveBody(look: Look): Promise<Body> {
   const [b, macro, detail, faceTargets] = await Promise.all([
     loadPack('base.bin'), loadPack<TargetTable>('macro.bin'), loadPack<TargetTable>('detail.bin'), loadPack<TargetTable>('face.bin')]);
   const base = { ...b.meta, ...b.a } as Base;
+  base.skinWeight = freeChest(base);
   const p = Float32Array.from(base.positions);
   for (const [name, w] of macroWeights(look)) applyTarget(macro, name, w, p);
   const has = (t: string) => t in detail.meta.table;
@@ -99,6 +132,7 @@ export async function solveBody(look: Look): Promise<Body> {
     if (!v) continue;
     for (const t of featureTargets(f, v, has)) applyTarget(detail, t, clamp(Math.abs(v)), p);
   }
+  if (look.sex !== 'female') flattenChest(p, look.sex === 'male' ? 1 : 0.5);
   const joint = (idx: number[]): [number, number, number] => {
     let x = 0, y = 0, z = 0;
     for (const i of idx) { x += p[i * 3]; y += p[i * 3 + 1]; z += p[i * 3 + 2]; }
