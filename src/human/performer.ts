@@ -19,7 +19,7 @@ const both = (h: Hand): Pose => ({ L: h, R: h });
 
 const REST: Record<string, Pose> = {
   clasped: { L: { x: 0.062, y: -0.33, z: 0.05, fingers: [-0.85, -0.2, 0.35], palm: [-0.3, -0.2, -1], curl: 0.5 }, R: { x: 0.07, y: -0.34, z: 0.09, fingers: [-0.9, 0.02, 0.2], palm: [-0.3, -0.25, -1], curl: 0.55 } },
-  folded: both({ x: 0.045, y: -0.36, z: 0.09, fingers: [-0.75, 0.05, 0.6], palm: [-0.45, -0.75, -0.5], curl: 0.4 }),
+  folded: both({ x: 0.045, y: -0.36, z: 0.09, fingers: [-0.75, 0.05, 0.6], palm: [-0.45, -0.75, -0.5], curl: 0.8 }),
   sides: both({ x: 0.26, y: -0.53, z: -0.1, fingers: [0.02, -1, 0.15], palm: [-1, 0, 0], curl: 0.45 }),
 };
 const GESTURES: Record<string, Partial<Pose>> = {
@@ -87,7 +87,8 @@ export class Performer {
     // Under a cloak the elbows stay close.
     if (look.outfit.some((g) => ['cloak', 'cowl', 'shawl', 'fur_collar'].includes(g.type))) this.elbows = 0.32;
   }
-  private elbows = 0.75;
+  /** How far the elbows stand out. Held wide, the crease from armpit to elbow curves round the chest like a bust; too close, they go into it. */
+  private elbows = 0.5;
 
   /** Takes up the resting pose and lets the clothes hang from it. Done once, before anyone looks. */
   settle() { this.update(1e-4); this.human.settle(); }

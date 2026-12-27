@@ -102,7 +102,8 @@ export class Wardrobe {
   /** The surface used for a hanging garment: how far out it sits at every angle and height. */
   private hanging(c: Pattern) {
     const base = c.padded ? this.outer.smoothed(10) : this.outer.smoothed(3);
-    return base.hang(c.hang ?? 0.8, this.y(4.9), c.belt === undefined ? undefined : this.y(c.belt));
+    const hang = c.hang ?? 0.8;
+    return base.hang(hang, this.y(this.look.sex === 'female' ? 4.9 : 4.5), c.belt === undefined ? undefined : this.y(c.belt), this.look.sex === 'female' ? 0.004 : 0.004 + 0.012 * (1 - hang));
   }
 
   wear(g: Garment, c: Pattern, opts: Partial<ClothOptions> = {}) {
@@ -123,9 +124,9 @@ export class Wardrobe {
       r += (fold(a, foldN, seed) * 0.5 + 0.5) * (c.folds ?? 0.4) * (0.02 + 0.24 * drop);
       const straight = around(a, r, q[1]);
       const near: V3 = [0, 1, 2].map((j) => q[j] + nrm[i * 3 + j] * th) as V3;
-      if (wa < 0.6 && b[1] < 5.05) {
-        // Stay outside whatever is already worn.
-        const rn = Math.hypot(near[0], near[2] - AXIS_Z), need = this.outer.at(a, near[1]) + 0.05;
+      if (wa < 0.6 && b[1] < 5.7) {
+        // Stay outside whatever is already worn; from the shoulders down this comes in gradually, or it would make a ledge.
+        const rn = Math.hypot(near[0], near[2] - AXIS_Z), need = lerp(rn, this.outer.at(a, near[1]) + 0.05, smooth(5.7, 4.5, b[1]));
         if (rn < need) { near[0] *= need / rn; near[2] = AXIS_Z + (near[2] - AXIS_Z) * (need / rn); }
       }
       const torso = [0, 1, 2].map((j) => lerp(near[j], straight[j], k));
@@ -155,15 +156,16 @@ export class Wardrobe {
       if (wa > 0.5) { pat[i * 2] = Math.atan2(q[1] - axis[i * 3 + 1], q[2] - axis[i * 3 + 2]) * 0.5; pat[i * 2 + 1] = along[i] * 2.2; }
       else { pat[i * 2] = a * 1.45; pat[i * 2 + 1] = q[1]; }
     }
-    // Beaten plate has none of the small hollows of the body beneath.
-    if (g.type === 'breastplate') for (let pass = 0; pass < 24; pass++) {
+    // Cloth is even across the upper chest, whatever is beneath; beaten plate is so all over.
+    const plate = g.type === 'breastplate', even = Float32Array.from(arm, (w, i) => { const y = base[i * 3 + 1]; return (1 - smooth(0.05, 0.3, w)) * (plate ? 1 : smooth(5.7, 5.2, y) * smooth(3.2, 4, y)); });
+    for (let pass = 0; pass < 24; pass++) {
       const sum = new Float32Array(n * 3), of = new Float32Array(n);
       for (let f = 0; f < surf.faces.length; f += 8) {
         const v = [surf.faces[f], surf.faces[f + 2], surf.faces[f + 4], surf.faces[f + 6]];
         for (let j = 0; j < 3; j++) { const m = v.reduce((t, x) => t + p[x * 3 + j], 0) / 4; for (const x of v) sum[x * 3 + j] += m; }
         for (const x of v) of[x]++;
       }
-      for (let i = 0; i < n; i++) if (of[i] && arm[i] < 0.3) for (let j = 0; j < 3; j++) p[i * 3 + j] = sum[i * 3 + j] / of[i];
+      for (let i = 0; i < n; i++) if (of[i] && even[i]) for (let j = 0; j < 3; j++) p[i * 3 + j] = lerp(p[i * 3 + j], sum[i * 3 + j] / of[i], even[i]);
     }
     const keep: number[] = [];
     for (let f = 0; f < surf.faces.length; f += 8) {
@@ -184,7 +186,7 @@ export class Wardrobe {
       length: (a, b, now) => { const i = src[a] * 3, j = src[b] * 3, down = arm[src[a]] > 0.5 ? Math.abs(along[src[a]] - along[src[b]]) * 2.6 / (now || 1) : Math.abs(p[i + 1] - p[j + 1]) / (now || 1); return now * lerp(ease * (arm[src[a]] > 0.5 ? (c.firm ? 0.7 : 0.88) : 1), 1 + (ease - 1) * 0.45, clamp(down)); } }) });
     this.covers.push(c.skirt !== undefined ? (b, a, s) => Math.min(cutAt(b, a, s), 9) : cutAt);
     if (c.skirt !== undefined) this.skirt(g, c, hang, seed, foldN, opts);
-    for (let i = 0; i < n; i++) if (cut[i] > 0 && arm[i] < 0.4 && !c.panel) this.outer.cover([p[i * 3], p[i * 3 + 1], p[i * 3 + 2]]);
+    for (let i = 0; i < n; i++) if (cut[i] > 0 && arm[i] < 0.1 && !c.panel) this.outer.cover([p[i * 3], p[i * 3 + 1], p[i * 3 + 2]]);
     if (c.panel) for (let i = 0; i < n; i++) if (cut[i] > 0 && arm[i] < 0.1) this.outer.cover([p[i * 3], p[i * 3 + 1], p[i * 3 + 2]]);
     this.thick += 0.05 + loose * 0.03 + (fabric === 'fur' ? 0.08 : 0);
   }
@@ -466,7 +468,8 @@ export class Wardrobe {
   async put(g: Garment) {
     const f = g.fullness, w = g.sleeves;
     const metal = (color: string) => clothMaterial({ color, fabric: 'metal' });
-    const coatOpen = (top: number, gap: number) => (y: number) => (y > 3.6 ? 0.03 + (y - 3.6) * top : 0.03 + gap * smooth(3.6, 0.5, y));
+    // The fronts of a coat fall nearly straight from the neck; drawn together at the waist, each half would look rounded.
+    const coatOpen = (gap: number) => (y: number) => gap + 0.07 * Math.max(0, y - 4) + 0.12 * smooth(2.4, 0, y);
     const fitted = FITTED[g.type];
     if (fitted) return this.fit(g, fitted);
     switch (g.type) {
@@ -481,8 +484,8 @@ export class Wardrobe {
       case 'waistcoat': this.wear(g, { arms: 0.02, hem: 0.1, neck: 0.72, vee: 4.1, veeSlope: 2.3, loose: 0.15, hang: 0.25, firm: 0.06, folds: 0.05 }, { creases: 0.3 });
         this.seam(g, 4.05, 0.2);
         return this.buttons(3.9, 1, g.color2, 6, 0.09);
-      case 'coat': this.wear(g, { arms: 1.93, wide: w * 0.14, close: 0.3 * (1 - w), hem: -9, collar: 0, loose: 0.35 + f * 0.3, hang: 0.35, padded: 0.08, firm: 0.04, folds: 0.15 + f * 0.25, skirt: -4.6, flare: 0.5, open: coatOpen(0.26, 0.5) }, { creases: 0.35 });
-        return this.buttons(3.9, 1.2, g.color2, 6, 0.3);
+      case 'coat': this.wear(g, { arms: 1.93, wide: w * 0.14, close: 0.3 * (1 - w), hem: -9, collar: 0, loose: 0.35 + f * 0.3, hang: 0.35, padded: 0.08, firm: 0.04, folds: 0.15 + f * 0.25, skirt: -4.6, flare: 0.5, open: coatOpen(0.4) }, { creases: 0.35 });
+        return this.buttons(3.9, 1.2, g.color2, 6, 0.6);
       case 'breastplate': this.wear(g, { arms: 0.02, hem: 1.5, neck: 0.72, loose: 1.4, hang: 0.75, padded: 0.03, folds: 0 }, { fabric: 'metal' });
         return;
       case 'mail': return this.wear(g, { arms: 1.2 + w * 0.6, hem: -9, neck: 0.6, loose: 0.45, hang: 0.6, belt: 2.2, folds: 0.15, skirt: -3.6, flare: 0.6 }, { fabric: 'metal', pattern: 'mail' });

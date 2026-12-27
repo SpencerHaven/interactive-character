@@ -446,7 +446,7 @@ function strandMaterial(offsets?: THREE.DataTexture): { material: THREE.Material
     vertex(s, BROAD);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vAlong; varying float vT; varying float vCover; uniform float gloss;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(.42, 1.08, smoothstep(0., .6, vT));\ndiffuseColor.a = clamp(vCover * 1.4 * (1. - smoothstep(.8, 1., vT) * .6) * (.4 + .6 * smoothstep(0., .035, vT)), 0., 1.);')
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= mix(.42, 1.08, smoothstep(0., .6, vT));\ndiffuseColor.a = clamp(pow(vCover, gloss > .5 ? .5 : .85) * 1.4 * (1. - smoothstep(.8, 1., vT) * .6) * (.4 + .6 * smoothstep(0., .035, vT)), 0., 1.);')
       .replace('#include <normal_fragment_begin>', `vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;
         { vec3 T = normalize(vAlong); vec3 V = normalize(vViewPosition); vec3 r = normalize(V - T * dot(V, T)); normal = normalize(mix(normal, r, .45)); }`)
       .replace('#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment
@@ -524,7 +524,7 @@ export function growHair(look: Look, body: Body, surf: Surface, normals: Float32
     const roots = scatter(surf, base, normals, (p) => browMask(p, look.brows), Math.round(lerp(600, 1500, look.brows)), rng(seed + 4));
     const tone = new THREE.Color(look.hair.style === 'bald' ? look.beard.color : look.hair.color).lerp(new THREE.Color(look.skinTone), 0.07);
     // White hair seldom reaches the brows.
-    const pale = 0.3 * tone.r + 0.6 * tone.g + 0.1 * tone.b; if (pale > 0.25) tone.lerp(new THREE.Color('#7d6b58'), 0.6);
+    const pale = 0.3 * tone.r + 0.6 * tone.g + 0.1 * tone.b; if (pale > 0.25) tone.lerp(new THREE.Color('#6b5a48'), 0.75);
     else tone.multiplyScalar(0.85);
     const browColor = '#' + tone.getHexString();
     const geo = grow({ roots, seed: seed + 5, color: name.endsWith('wig') ? '#5a4636' : browColor, grey: look.hair.grey * 0.5, width: 0.00015, ...shape, beard: true,
