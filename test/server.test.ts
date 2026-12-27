@@ -87,7 +87,9 @@ test('a voice is designed once, on first use, and speech comes back with timings
   expect(b.status).toBe(200);
   expect(JSON.parse((await a.text()).split('\n')[0]).alignment.characters.join('')).toBe('Peace.');
   expect(voices.requests.filter((r) => r.path.endsWith('/design')).length).toBe(1);
-  expect(voices.requests.find((r) => r.path.endsWith('/design'))!.body.voice_description).toContain('Neapolitan');
+  const design = voices.requests.find((r) => r.path.endsWith('/design'))!.body;
+  expect(design.voice_description).toContain('Neapolitan');
+  expect(design.model_id).toBe('eleven_ttv_v4'); // Left out, ElevenLabs uses a model that gives every character much the same voice.
   expect((await store.get('thomas-aquinas'))!.voice).toMatchObject({ voiceId: 'designed1', designed: true });
 });
 

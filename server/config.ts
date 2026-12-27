@@ -17,7 +17,10 @@ export const config = {
   effort: env('CHAT_EFFORT', 'low') as 'low' | 'medium' | 'high',
   elevenKey: env('ELEVENLABS_API_KEY'),
   elevenBase: env('ELEVENLABS_BASE_URL', 'https://api.elevenlabs.io'),
-  ttsModel: env('ELEVENLABS_TTS_MODEL', 'eleven_flash_v2_5'),
+  /** Every sentence is a request of its own, so the model has to give a designed voice the same sound each time. Flash v2.5 costs the same but lets it drift. */
+  ttsModel: env('ELEVENLABS_TTS_MODEL', 'eleven_v4_turbo'),
+  /** Always named, because ElevenLabs' own default is an old model that makes nearly the same voice for every description. */
+  designModel: env('ELEVENLABS_DESIGN_MODEL', 'eleven_ttv_v4'),
   sttModel: env('ELEVENLABS_STT_MODEL', 'scribe_v2'),
   sttLanguage: env('STT_LANGUAGE', 'en'),
 };

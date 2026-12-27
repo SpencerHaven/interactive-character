@@ -22,7 +22,7 @@ export class Eleven {
   /** A few voices made from the description, to choose from. None is saved yet. */
   async previews(c: Character): Promise<Preview[]> {
     const sample = c.voice.sample.trim().slice(0, 990);
-    const made = await (await this.call('/v1/text-to-voice/design', { method: 'POST', body: JSON.stringify({ voice_description: described(c), ...(sample.length >= 100 ? { text: sample } : { auto_generate_text: true }) }) })).json() as { previews?: { generated_voice_id: string; audio_base_64: string; media_type?: string }[] };
+    const made = await (await this.call('/v1/text-to-voice/design', { method: 'POST', body: JSON.stringify({ model_id: this.cfg.designModel, voice_description: described(c), ...(sample.length >= 100 ? { text: sample } : { auto_generate_text: true }) }) })).json() as { previews?: { generated_voice_id: string; audio_base_64: string; media_type?: string }[] };
     if (!made.previews?.length) throw new VoiceError('ElevenLabs made no voice from the description.');
     return made.previews.map((p) => ({ id: p.generated_voice_id, audio: p.audio_base_64, type: p.media_type || 'audio/mpeg' }));
   }
