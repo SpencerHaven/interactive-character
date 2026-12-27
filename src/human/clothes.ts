@@ -7,8 +7,13 @@ import { angleOf, around, AXIS_Z, clamp, lerp, norm, shellOf, smooth, TAU, type 
 import { fitGeometry, S } from './mesh';
 import { loadTexture } from './materials';
 import { loadIndex, loadPack } from './pack';
+import { poseMatrices, Settler, type Soft } from './settle';
 
-export interface Piece { geometry: THREE.BufferGeometry; material: THREE.Material; depth?: THREE.Material }
+export interface Piece {
+  geometry: THREE.BufferGeometry; material: THREE.Material; depth?: THREE.Material;
+  /** Cloth that falls into place on the posed body; other things go along with the cloth they are fastened to. */
+  soft?: Soft; carried?: 'loose' | 'still' | /** Separate rigid parts. */ number;
+}
 
 /** The shape a garment is cut to. Heights are on the unmorphed body: shoulders 5.3, waist 2.2, hips 0.5, floor -8.2. */
 interface Pattern {
@@ -17,6 +22,8 @@ interface Pattern {
   loose: number; hang?: number; belt?: number; folds?: number; skirt?: number; flare?: number;
   /** One shoulder bare: cloth runs from the left shoulder to under the right arm. */
   oneShoulder?: boolean; padded?: number; gather?: number;
+  /** Tailored to keep its shape rather than hang, 0 to 1. */
+  firm?: number;
 }
 
 /** Undergarments first. */
@@ -27,6 +34,9 @@ const FITTED: Partial<Record<Garment['type'], string>> = { kimono: 'mindfront_ki
   dinner_jacket: 'toigo_suit_with_dinner_jacket', bow_tie_suit: 'toigo_suit_with_jacket_and_bowtie', womens_suit: 'female_elegantsuit01', flapper_dress: 'aethelraed_flapper_dress',
   ruffled_dress: 'toigo_bodice_dress_with_lace_ruffle_skirt', mycenaean_tunic: 'wdg_mycenaean_tunic' };
 
+interface How { carried?: Piece['carried']; soft?: (src: Uint32Array, quads: Uint32Array) => Soft }
+const STIFF: Record<Garment['fabric'], number> = { wool: 0.5, linen: 0.4, cotton: 0.35, silk: 0.12, velvet: 0.6, brocade: 0.8, leather: 1, metal: 1, fur: 1 };
+
 const fold = (a: number, n: number, seed: number) =>
   Math.sin(a * n + 1.4 * Math.sin(a * 2 + seed) + seed * 3) * 0.62 + Math.sin(a * Math.round(n * 1.73) + 2 * Math.sin(a * 3 + seed * 2)) * 0.38;
 
@@ -35,6 +45,8 @@ export class Wardrobe {
   readonly shell: Shell;
   /** The outside of everything put on so far. */
   outer: Field;
+  /** The same, without cloaks and capes, which part for the hands. */
+  inner: Field;
   thick = 0.035;
   private covers: ((b: V3, arm: number, along: number, worn?: number) => number)[] = [];
   private hidden?: Uint8Array;
@@ -44,7 +56,7 @@ export class Wardrobe {
 
   constructor(readonly body: Body, readonly look: Look) {
     this.shell = shellOf(body);
-    this.outer = this.shell.field.clone();
+    this.inner = this.outer = this.shell.field.clone();
     const ref = (n: string, k = 1) => { const d = body.base.bones.find((b) => b.name === n)!.head; return d.reduce((s, i) => s + body.base.positions[i * 3 + k], 0) / d.length; };
     let floor = Infinity;
     for (let f = 0; f < body.base.body.length; f += 2) floor = Math.min(floor, body.p[body.base.body[f] * 3 + 1]);
@@ -103,7 +115,7 @@ export class Wardrobe {
       const q: V3 = [surf.p[i * 3], surf.p[i * 3 + 1], surf.p[i * 3 + 2]], b: V3 = [base[i * 3], base[i * 3 + 1], base[i * 3 + 2]];
       const wa = smooth(0.25, 0.8, arm[i]), th = this.thick + loose * 0.03;
       // Torso
-      const a = angleOf(q), k = smooth(5.05, 4.2, b[1]) * smooth(c.skirt === undefined ? -0.6 : -3, 0.4, b[1]);
+      const a = angleOf(q), k = smooth(5.05, 3.7, b[1]) * smooth(c.skirt === undefined ? -0.6 : -3, 0.4, b[1]);
       let r = hang.at(a, q[1]) + th * 0.8;
       const drop = smooth(4.6, 1.2, b[1]) * (beltY === undefined ? 1 : 0.35 + 0.65 * smooth(0, 0.5, Math.abs(q[1] - beltY)));
       r += (fold(a, foldN, seed) * 0.5 + 0.5) * (c.folds ?? 0.4) * (0.02 + 0.24 * drop);
@@ -132,9 +144,10 @@ export class Wardrobe {
         sl[1] -= sag; sl[2] -= sag * 0.45;
         out = [0, 1, 2].map((j) => lerp(torso[j], sl[j], wa));
       }
-      const d = cutAt(b, arm[i], along[i], lerp(b[0], out[0], 1 - wa));
+      // Edges are ruled on the cloth before it is folded, so they come out straight.
+      const d = cutAt(b, arm[i], along[i], lerp(b[0], lerp(q[0], Math.sin(a) * hang.at(a, q[1]), k), 1 - wa));
       // Cut edges turn in toward the body, so cloth has some thickness.
-      cut[i] = Math.min(d, b[1] - hemY);
+      cut[i] = Math.min(d, (b[1] - hemY) * (c.skirt === undefined ? 1 : 20));
       const curl = smooth(0.09, 0, d) * th * 0.75;
       for (let j = 0; j < 3; j++) p[i * 3 + j] = out[j] - nrm[i * 3 + j] * curl;
       if (wa > 0.5) { pat[i * 2] = Math.atan2(q[1] - axis[i * 3 + 1], q[2] - axis[i * 3 + 2]) * 0.5; pat[i * 2 + 1] = along[i] * 2.2; }
@@ -145,8 +158,16 @@ export class Wardrobe {
       const v = [surf.faces[f], surf.faces[f + 2], surf.faces[f + 4], surf.faces[f + 6]];
       if (v.some((x) => cut[x] > 0)) keep.push(...v);
     }
-    const { fabric } = g;
-    this.emit(p, keep, cut, pat, this.cloth(g, opts), surf.skinIndex, surf.skinWeight);
+    const { fabric } = g, hold = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const y = base[i * 3 + 1], w = arm[i];
+      // Held at the neck, at a belt, and where the skirt takes over.
+      hold[i] = Math.max(y < 0.95 ? 1 : 0, w < 0.3 ? c.firm ?? 0 : 0, c.belt !== undefined && w < 0.3 && y < c.belt ? 0.7 : 0, w < 0.3 ? Math.max(smooth(4.9, 5.7, y) * 0.8, smooth(2.2, 1, y) * 0.5, y > 3 ? smooth(0.6, 0.1, cut[i]) * 0.5 : 0) : 0, beltY !== undefined && w < 0.3 && Math.abs(surf.p[i * 3 + 1] - beltY) < 0.13 ? 1 : 0);
+    }
+    const stiff = c.firm ? 1 : STIFF[fabric], ease = c.firm ? 1.035 : 1.03 + Math.min(0.22, 0.05 + loose * 0.09 + (c.folds ?? 0.4) * 0.08 + wide * 0.05);
+    this.emit(p, keep, cut, pat, this.cloth(g, opts), surf.skinIndex, surf.skinWeight, fabric === 'metal' ? { carried: 'loose' } : { soft: (src, quads) => ({
+      quads, stiff, hold: Float32Array.from(src, (v) => hold[v]), from: src, worn: Uint8Array.from(src, (v) => +(cut[v] > 0)), deep: Uint8Array.from(src, (v) => +(cut[v] > (arm[v] > 0.4 ? 0.5 + wide * 3 : 0.3))), sleeve: Float32Array.from(src, (v) => arm[v]), slip: c.firm ? 0.1 : 0.12 + loose * 0.3, thick: 0.05,
+      length: (a, b, now) => { const i = src[a] * 3, j = src[b] * 3, down = arm[src[a]] > 0.5 ? Math.abs(along[src[a]] - along[src[b]]) * 2.6 / (now || 1) : Math.abs(p[i + 1] - p[j + 1]) / (now || 1); return now * lerp(ease * (arm[src[a]] > 0.5 ? (c.firm ? 0.7 : 0.88) : 1), 1 + (ease - 1) * 0.45, clamp(down)); } }) });
     this.covers.push(c.skirt !== undefined ? (b, a, s) => Math.min(cutAt(b, a, s), 9) : cutAt);
     if (c.skirt !== undefined) this.skirt(g, c, hang, seed, foldN, opts);
     for (let i = 0; i < n; i++) if (cut[i] > 0 && arm[i] < 0.4 && !c.panel) this.outer.cover([p[i * 3], p[i * 3 + 1], p[i * 3 + 2]]);
@@ -169,12 +190,12 @@ export class Wardrobe {
       if (c.open && p[2] > 0) cut = Math.min(cut, x - c.open(lerp(0.75, c.skirt!, v)));
       if (c.panel) cut = Math.min(cut, c.panel - x);
       return { p, cut, pat: [a * 1.45, y] };
-    }, this.cloth(g, opts), 'spine05');
+    }, this.cloth(g, opts), 'spine05', false, { carried: 'still' });
   }
 
   // ---- Free sheets ----------------------------------------------------------------------------------------
 
-  private sheet(nu: number, nv: number, closed: boolean, at: (u: number, v: number) => { p: V3; cut?: number; pat?: number[] }, material: THREE.Material, bone?: string, flip = false) {
+  private sheet(nu: number, nv: number, closed: boolean, at: (u: number, v: number) => { p: V3; cut?: number; pat?: number[] }, material: THREE.Material, bone?: string, flip = false, how: How = {}) {
     const cols = closed ? nu : nu + 1, n = cols * (nv + 1);
     const p = new Float32Array(n * 3), cut = new Float32Array(n), pat = new Float32Array(n * 2);
     for (let j = 0; j <= nv; j++) for (let i = 0; i < cols; i++) {
@@ -188,11 +209,11 @@ export class Wardrobe {
       if (q.some((x) => cut[x] > 0)) quads.push(...q);
     }
     const [si, sw] = this.weights(p, bone);
-    this.emit(p, quads, cut, pat, material, si, sw);
+    this.emit(p, quads, cut, pat, material, si, sw, how);
     return p;
   }
 
-  private emit(p: Float32Array, quads: number[], cut: Float32Array, pat: Float32Array, material: THREE.Material, si: Uint8Array, sw: Float32Array) {
+  private emit(p: Float32Array, quads: number[], cut: Float32Array, pat: Float32Array, material: THREE.Material, si: Uint8Array, sw: Float32Array, how: How = {}) {
     const g = new THREE.BufferGeometry(), nor = normalsOf(p, quads, 4, 1);
     // Only the vertices in use.
     const map = new Map<number, number>(), src: number[] = [];
@@ -205,7 +226,8 @@ export class Wardrobe {
     const six = new Uint8Array(src.length * 4); src.forEach((v, i) => { for (let j = 0; j < 4; j++) six[i * 4 + j] = si[v * 4 + j]; });
     g.setAttribute('skinIndex', new THREE.BufferAttribute(six, 4)); g.setAttribute('skinWeight', take(sw, 4));
     g.setIndex(index);
-    this.pieces.push({ geometry: g, material, depth: clothShadow() });
+    const from = Uint32Array.from(src);
+    this.pieces.push({ geometry: g, material, depth: clothShadow(), carried: how.carried, soft: how.soft?.(from, Uint32Array.from(quads, id)) });
   }
 
   /** Bones for loose cloth: those of the nearest part of the torso, never the arms. */
@@ -241,9 +263,12 @@ export class Wardrobe {
    */
   cape(g: Garment, o: { hem: number; front: (t: number) => number; width: number; folds: number; neck?: number; point?: number }, opts: Partial<ClothOptions> = {}) {
     const sh = this.shell.shoulder + o.width, neckR = o.neck ?? 0.68, yN = this.y(5.92), hem = this.y(o.hem);
+    if (this.inner === this.outer) this.inner = this.outer.clone();
     const seed = this.seed++, th = this.thick + 0.05, outer = this.outer.bridged().hang(0.9, this.y(4.6)), whole = o.front(0.5) === 0;
-    const across = 0.2;
-    this.sheet(200, 60, whole, (u, v) => {
+    const across = 0.2, nu = 240, nv = o.hem > 2 ? 34 : 84, cols = whole ? nu : nu + 1;
+    // The cloth it is cut from: how far down each row is, and how far round, laid flat.
+    const down: number[] = [], round = (s: number) => TAU * neckR * 0.95 + 3.7 * Math.min(s, 2.1) + (0.7 + 1.1 * o.folds) * Math.max(0, s - 2.1);
+    const p = this.sheet(nu, nv, whole, (u, v) => {
       const open = o.front(v), a = lerp(open, TAU - open, u);
       const s = Math.sin(a), c = Math.cos(a);
       // The chest and back slope away from the neck; the shoulders carry the cloth higher.
@@ -271,7 +296,17 @@ export class Wardrobe {
       }
       const e = Math.min(u, 1 - u) * (TAU - 2 * open) * Math.max(0.6, r);
       return { p: around(a, r, y), cut: open > 0.001 ? Math.min(e + 0.001, (1 - v) * 4 + 0.001) : (1 - v) * 4 + 0.001, pat: [a * 1.6, y] };
-    }, this.cloth(g, opts));
+    }, this.cloth(g, opts), undefined, false, { soft: (src, quads) => ({
+      quads, rides: this.body.base.bones.map((b) => /^(spine|clavicle|shoulder|upperarm|neck)/.test(b.name)), below: this.y(4.9), stiff: STIFF[g.fabric], thick: 0.07, hold: Float32Array.from(src, (i) => (i < cols ? 1 : i < cols * 3 ? 0.5 : 0)),
+      length: (a, b) => {
+        const i = src[a], j = src[b], ri = Math.floor(i / cols), rj = Math.floor(j / cols), dv = Math.abs(ri - rj);
+        let du = Math.abs((i % cols) - (j % cols)); if (whole) du = Math.min(du, nu - du);
+        return Math.hypot(dv * (down[i] + down[j]) / (ri + rj || 1), du / nu * round((down[i] + down[j]) / 2));
+      } }) });
+    for (let i = 0; i < (nv + 1) * cols; i++) { const j = i - cols; down[i] = j < 0 ? 0 : down[j] + 1.02 * Math.hypot(p[i * 3] - p[j * 3], p[i * 3 + 1] - p[j * 3 + 1], p[i * 3 + 2] - p[j * 3 + 2]); }
+    // Over a stout figure the way down is longer than the cloth.
+    for (let c = 0; c < cols; c++) { const k = Math.min(1, ((yN - hem) * 1.2) / down[nv * cols + c]); const L = down[nv * cols + c] * k;
+      for (let r = 0; r <= nv; r++) down[r * cols + c] = o.hem > 2 ? (L * r) / nv : down[r * cols + c] * k; }
     if (!o.front(0.5)) for (let i = 0; i < 200; i++) for (let y = hem; y < this.y(4.8); y += 0.05) this.outer.cover(around(i / 200 * TAU, sh * 0.6, y));
     this.thick += 0.07;
   }
@@ -302,7 +337,7 @@ export class Wardrobe {
       const N = flat === 1 ? frames.normals[i] : out.sub(T.clone().multiplyScalar(out.dot(T))).normalize(), B = new THREE.Vector3().crossVectors(T, N);
       const p = c.clone().addScaledVector(N, Math.cos(a) * r * flat).addScaledVector(B, Math.sin(a) * r);
       return { p: [p.x, p.y, p.z], pat: [a * r, v * n * 0.1] };
-    }, material, bone, true);
+    }, material, bone, true, { carried: 'loose' });
   }
 
   /** Beads or links along a path. */
@@ -318,7 +353,7 @@ export class Wardrobe {
       for (let j = 0; j < ix.count; j += 3) quads.push(o + ix.getX(j), o + ix.getX(j + 1), o + ix.getX(j + 2), o + ix.getX(j + 2));
     }
     const P = Float32Array.from(p), m = P.length / 3, [si, sw] = this.weights(P);
-    this.emit(P, quads, new Float32Array(m).fill(9), new Float32Array(m * 2), material, si, sw);
+    this.emit(P, quads, new Float32Array(m).fill(9), new Float32Array(m * 2), material, si, sw, { carried: n });
   }
 
   /** Any three.js shape, placed on the body. */
@@ -330,18 +365,56 @@ export class Wardrobe {
     for (let i = 0; i < P.length; i++) c[i % 3] += P[i] / n;
     const [one, w] = this.weights(c, bone), si = new Uint8Array(n * 4), sw = new Float32Array(n * 4);
     for (let i = 0; i < n; i++) { si.set(one, i * 4); sw.set(w, i * 4); }
-    this.emit(P, quads, new Float32Array(n).fill(9), new Float32Array(n * 2), material, si, sw);
+    this.emit(P, quads, new Float32Array(n).fill(9), new Float32Array(n * 2), material, si, sw, { carried: 1 });
   }
 
   /** A loop round the neck, hanging to `drop` at the front. */
   loop(drop: number, gap = 0.04, back = 5.75, tight = 1): V3[] {
-    return Array.from({ length: 40 }, (_, i) => {
-      const a = (i / 40) * TAU, f = Math.pow((1 + Math.cos(a)) / 2, 1.6 * tight);
-      const y = this.y(lerp(back, drop, f));
-      // A hanging loop narrows toward its lowest point.
-      const s = Math.sin(a) * lerp(1, 0.62, f), a2 = Math.atan2(s, Math.cos(a));
-      return this.on(a2, y, gap);
+    return Array.from({ length: 48 }, (_, i) => {
+      const a = (i / 48) * TAU, c = Math.cos(a), x = Math.sin(a) * lerp(0.62, 0.74, clamp(c));
+      // Lying on the shoulders round the neck, then hanging in a curve down the chest.
+      const z = AXIS_Z + c * 0.6, on = this.shell.top(x, z) + this.thick + gap, y = lerp(this.y(back), this.y(drop), Math.pow(clamp(c), tight));
+      if (c < 0.25 || y > on) return [x, Math.min(on, this.y(back) + 0.3), z] as V3;
+      let turn = Math.asin(clamp(x / 1.2, -1, 1));
+      for (let k = 0; k < 6; k++) turn = Math.asin(clamp(x / (this.outer.at(turn, y) + gap), -1, 1));
+      return this.on(turn, y, gap);
     });
+  }
+
+  /** Lets everything fall into place on the body in its present pose. */
+  settle(bones: THREE.Bone[], inverses: THREE.Matrix4[], frame: THREE.Object3D) {
+    if (!this.pieces.some((x) => x.soft)) return;
+    const s = new Settler(this.shell.surf, this.shell.arm, poseMatrices(bones, inverses, frame, S), this.hands());
+    for (const [i, { geometry: g, soft, carried }] of this.pieces.entries()) {
+      const at = g.getAttribute('position') as THREE.BufferAttribute, p = Float32Array.from(at.array, (x) => x / S);
+      const array = (n: string) => g.getAttribute(n).array;
+      if (carried === 'still') { s.add(p, array('normal') as Float32Array, array('skinIndex') as Uint8Array, array('skinWeight') as Float32Array); continue; }
+      if (soft) (array('normal') as Float32Array).set(s.drop(p, array('skinIndex') as Uint8Array, array('skinWeight') as Float32Array, soft, this.pieces.slice(i + 1).flatMap((x) => x.soft ?? [])));
+      else if (carried) s.carry(p, typeof carried === 'number' ? p.length / 3 / carried : 0);
+      else continue;
+      for (let i = 0; i < p.length; i++) at.array[i] = p[i] * S;
+      for (const n of ['position', 'normal', 'skinIndex', 'skinWeight']) g.getAttribute(n).needsUpdate = true;
+    }
+    this.trimHidden();
+  }
+
+  private hands() {
+    const { base, p } = this.body, n = normalsOf(p, base.body), isHand = base.bones.map((b) => /^(wrist|finger|metacarpal)/.test(b.name)), at: number[] = [];
+    for (const v of new Set(Array.from(base.body).filter((_, i) => i % 2 === 0))) { let w = 0; for (let j = 0; j < 4; j++) if (isHand[base.skinIndex[v * 4 + j]]) w += base.skinWeight[v * 4 + j]; if (w > 0.6) at.push(v); }
+    const take = (a: ArrayLike<number>, k: number) => at.flatMap((v) => Array.from({ length: k }, (_, j) => a[v * k + j]));
+    return { p: Float32Array.from(take(p, 3)), n: Float32Array.from(take(n, 3)), si: Uint8Array.from(take(base.skinIndex, 4)), sw: Float32Array.from(take(base.skinWeight, 4)) };
+  }
+
+  /** Cloth wholly hidden by a later garment is not drawn, so it can never show through. */
+  private trimHidden() {
+    const over = new Uint8Array(this.shell.surf.p.length / 3);
+    for (const { geometry: g, soft } of [...this.pieces].reverse()) {
+      if (!soft?.from) continue;
+      const { from, deep } = soft, ix = g.getIndex()!, keep: number[] = [];
+      for (let i = 0; i < ix.count; i += 3) { const t = [ix.getX(i), ix.getX(i + 1), ix.getX(i + 2)]; if (!t.every((v) => over[from[v]])) keep.push(...t); }
+      g.setIndex(keep);
+      from.forEach((v, i) => { if (deep![i]) over[v] = 1; });
+    }
   }
 
   // ---- Hiding skin -------------------------------------------------------------------------------------------
@@ -381,22 +454,22 @@ export class Wardrobe {
       case 'robe': return this.wear(g, { arms: 1.94, wide: w, hem: -9, neck: 0.64, vee: 4.7, veeSlope: 4, loose: 0.6 + f * 0.6, hang: 0.9, belt: f < 0.45 ? 2.35 : undefined, folds: 0.4 + f * 0.6, skirt: -7.7, flare: 0.2 + f * 0.25 });
       case 'habit': return this.wear(g, { arms: 1.94, wide: w, hem: -9, neck: 0.58, loose: 0.7 + f * 0.5, hang: 1, folds: 0.5 + f * 0.6, skirt: -7.8, flare: 0.25 + f * 0.2 });
       case 'tunic': return this.wear(g, { arms: 0.35 + w * 1.6, wide: w * 0.3, hem: -9, neck: 0.7, loose: 0.5 + f * 0.5, hang: 0.85, belt: 2.25, folds: 0.4 + f * 0.6, skirt: -4.2, flare: 0.3 });
-      case 'gown': return this.wear(g, { arms: 0.4 + w * 1.55, wide: w * 0.7, hem: -9, neck: 0.95, vee: 4.6, veeSlope: 1.5, loose: 0.15, hang: 0.15, belt: 2.4, folds: 0.25 + f * 0.6, skirt: -7.8, flare: 0.5 + f * 1.3, gather: 0.12 * f });
+      case 'gown': return this.wear(g, { arms: 0.4 + w * 1.55, wide: w * 0.7, hem: -9, neck: 0.95, vee: 4.6, veeSlope: 1.5, loose: 0.15, hang: 0.15, firm: 0.02, belt: 2.4, folds: 0.25 + f * 0.6, skirt: -7.8, flare: 0.5 + f * 1.3, gather: 0.12 * f });
       case 'shirt': return this.wear({ ...g, color: g.color }, { arms: 1.97, wide: w * 0.35, hem: -0.3, collar: 0.02, loose: 0.5 + f * 0.6, hang: 0.6, belt: 1.2, folds: 0.4 });
-      case 'doublet': this.wear(g, { arms: 1.95, wide: 0, hem: -0.2, collar: 0.05, loose: 0.25, hang: 0.1, padded: 0.12, folds: 0.05, gather: 0.18 * f }, { creases: 0.25 });
+      case 'doublet': this.wear(g, { arms: 1.95, wide: 0, hem: -0.2, collar: 0.05, loose: 0.25, hang: 0.1, padded: 0.12, firm: 0.06, folds: 0.05, gather: 0.18 * f }, { creases: 0.25 });
         this.seam(g, 5.6, 0);
         return this.buttons(5.4, 0.4, g.color2, 13, 0);
-      case 'waistcoat': this.wear(g, { arms: 0.02, hem: 0.1, neck: 0.72, vee: 4.1, veeSlope: 2.3, loose: 0.15, hang: 0.25, folds: 0.05 }, { creases: 0.3 });
+      case 'waistcoat': this.wear(g, { arms: 0.02, hem: 0.1, neck: 0.72, vee: 4.1, veeSlope: 2.3, loose: 0.15, hang: 0.25, firm: 0.06, folds: 0.05 }, { creases: 0.3 });
         this.seam(g, 4.05, 0.2);
         return this.buttons(3.9, 1, g.color2, 6, 0.09);
-      case 'coat': this.wear(g, { arms: 1.93, wide: w * 0.5, hem: -9, collar: 0, loose: 0.35 + f * 0.3, hang: 0.35, padded: 0.08, folds: 0.15 + f * 0.25, skirt: -4.6, flare: 0.5, open: coatOpen(0.26, 0.5) }, { creases: 0.35 });
+      case 'coat': this.wear(g, { arms: 1.93, wide: w * 0.14, hem: -9, collar: 0, loose: 0.35 + f * 0.3, hang: 0.35, padded: 0.08, firm: 0.04, folds: 0.15 + f * 0.25, skirt: -4.6, flare: 0.5, open: coatOpen(0.26, 0.5) }, { creases: 0.35 });
         return this.buttons(3.9, 1.2, g.color2, 6, 0.3);
       case 'breastplate': this.wear(g, { arms: 0.02, hem: 1.5, neck: 0.72, loose: 0.6, hang: 0.4, padded: 0.03, folds: 0 }, { fabric: 'metal' });
         return;
       case 'mail': return this.wear(g, { arms: 1.2 + w * 0.6, hem: -9, neck: 0.6, loose: 0.35, hang: 0.6, belt: 2.2, folds: 0.15, skirt: -3.6, flare: 0.15 }, { fabric: 'metal', pattern: 'mail' });
       case 'scapular': return this.wear(g, { arms: 0.3, hem: -9, neck: 0.62, panel: 1.12, loose: 0.5, hang: 1, folds: 0.35, skirt: -7.2, flare: 0.2 });
       case 'toga': case 'himation': return this.toga(g);
-      case 'cloak': return this.cape(g, { hem: -7.4, width: 0.78, folds: 0.6 + f * 0.6, front: (t) => 0.16 + 1.02 * smooth(0.08, 0.5, t), neck: 0.66 });
+      case 'cloak': return this.cape(g, { hem: -7.4, width: 0.78, folds: 0.6 + f * 0.6, front: (t) => 0.16 + 1.02 * smooth(0.04, 0.32, t), neck: 0.66 });
       case 'shawl': return this.cape(g, { hem: 1.8, width: 0.62, folds: 0.7, front: (t) => 0.1 + 0.75 * smooth(0.05, 0.9, t), point: 0.4 });
       case 'cowl': this.cape(g, { hem: 4.35, width: 0.42, folds: 0.4, front: () => 0, neck: 0.6 }); if (this.look.headwear.type !== 'hood_up') this.hoodDown(g); return;
       case 'fur_collar': return this.cape({ ...g, fabric: 'fur' }, { hem: 4.2, width: 0.62, folds: 0.15, front: (t) => 0.12 + 0.3 * t, neck: 0.62 });

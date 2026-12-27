@@ -69,8 +69,9 @@ export function macroWeights(look: Look): Map<string, number> {
       for (const [m, wm] of three(look.muscle, 'muscle'))
         for (const [w, ww] of three(look.weight, 'weight')) add(`universal-${sex}-${a}-${m}-${w}`, ws * wa * wm * ww);
       const b = `${sex}-${a}-averagemuscle-averageweight`;
-      add(`${b}-maxheight`, ws * wa * clamp(look.height * 2 - 1));
-      add(`${b}-minheight`, ws * wa * clamp(1 - look.height * 2));
+      // The full targets make giants and dwarfs; people run from about 1.5 to 2 metres.
+      add(`${b}-maxheight`, ws * wa * clamp(look.height * 2 - 1) * 0.36);
+      add(`${b}-minheight`, ws * wa * clamp(1 - look.height * 2) * 0.55);
     }
   return out;
 }

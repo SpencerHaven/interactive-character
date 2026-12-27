@@ -5,6 +5,7 @@ import { solveBody, type Body } from './body';
 import { faceMorphs, fitGeometry, quadNormals, S, surfaceGeometry, type Built, type FaceMorphs } from './mesh';
 import { smoothSurface } from './surface';
 import { dress } from './clothes';
+import { AXIS_Z } from './drape';
 import { growHair } from './hair';
 import { hairUnder, headwear } from './head';
 import { eyeMaterials, loadTexture, skinMaterial } from './materials';
@@ -22,6 +23,8 @@ export interface Human {
   /** Front of the clothed belly and chest, metres. */
   belly: number; chest: number;
   setFace(weights: Record<string, number>): void;
+  /** Lets the clothes fall into place on the body as it now stands. */
+  settle(): void;
   dispose(): void;
 }
 
@@ -112,7 +115,11 @@ export async function buildHuman(look: Look): Promise<Human> {
   const at = new Map(morphs.names.map((n, i) => [n, i]));
   return {
     root, bones, rest, eyes: eyeMeshes, body, eyeY, topY: top * S + lift,
-    belly: wardrobe.on(0, wardrobe.y(2.6), 0)[2] * S, chest: wardrobe.on(0, wardrobe.y(4.2), 0)[2] * S,
+    belly: (AXIS_Z + wardrobe.inner.at(0, wardrobe.y(2.6))) * S, chest: (AXIS_Z + wardrobe.inner.at(0, wardrobe.y(4.2))) * S,
+    settle() {
+      root.updateMatrixWorld(true);
+      wardrobe.settle(list, skeleton.boneInverses, frame);
+    },
     setFace(w) {
       hair.face?.follow!(w);
       for (const m of faceMeshes) {

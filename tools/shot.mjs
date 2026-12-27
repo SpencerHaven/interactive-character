@@ -8,9 +8,10 @@ await server.listen();
 const url = `http://localhost:${server.httpServer.address().port}/studio.html`;
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 await Promise.all(specs.map(async (s, i) => {
-  const page = await browser.newPage({ viewport: JSON.parse(s).scene ? { width: 1280, height: 720 } : { width: 900, height: 900 } });
+  const q = JSON.parse(s), [width, height] = q.size ?? (q.scene ? [1280, 720] : [900, 900]);
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: q.dpr ?? 1 });
   page.on('console', (m) => ['error', 'warning'].includes(m.type()) && console.log(`[${i}]`, m.text().slice(0, 1500)));
-  page.on('pageerror', (e) => console.log(`[${i}]`, e.message));
+  page.on('pageerror', (e) => { console.log(`[${i}]`, e.message); page.evaluate((m) => { window.failed = m; }, e.message).catch(() => {}); });
   await page.addInitScript((q) => { window.__studio = q; }, JSON.parse(s));
   await page.goto(url);
   await page.waitForFunction(() => window.ready || window.failed, null, { timeout: 90000 }).catch((e) => console.log(e.message));

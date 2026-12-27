@@ -40,7 +40,7 @@ buildHuman(look).then((human) => {
   (window as any).buildMs = performance.now() - t0;
   scene.add(human.root);
   if (q.pose) {
-    const p = new Performer(human, look); p.snap(q.pose); p.target.set(Math.sin(((q.a ?? 0) * Math.PI) / 180) * 2, 1.6, 2);
+    const p = new Performer(human, look); const t1 = performance.now(); if (!q.raw) p.settle(); console.warn('settle', Math.round(performance.now() - t1)); p.snap(q.pose); p.target.set(Math.sin(((q.a ?? 0) * Math.PI) / 180) * 2, 1.6, 2);
     for (let i = 0; i < 40; i++) p.update(0.05);
   }
   if (q.face) human.setFace(q.face);

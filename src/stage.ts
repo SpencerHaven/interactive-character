@@ -97,7 +97,7 @@ export class Stage {
     const world = buildWorld(place);
     this.clear();
     this.scene = new THREE.Scene();
-    this.world = world; this.human = human; this.performer = new Performer(human, look);
+    this.world = world; this.human = human; this.performer = new Performer(human, look); this.performer.settle();
     this.scene.add(world.root); this.scene.fog = (world.root as any).fog ?? null;
 
     // Light the character by the place itself: photograph the surroundings from where they stand.

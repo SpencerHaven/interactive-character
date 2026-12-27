@@ -87,6 +87,9 @@ export class Performer {
   }
   private elbows = 0.75;
 
+  /** Takes up the resting pose and lets the clothes hang from it. Done once, before anyone looks. */
+  settle() { this.update(1e-4); this.human.settle(); }
+
   private go(pose: Partial<Pose>, seconds: number) {
     this.from = structuredClone(this.now);
     this.to = structuredClone({ ...REST[this.restName], ...pose });

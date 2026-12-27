@@ -1,11 +1,13 @@
-import { cpSync, mkdirSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
 // The microphone's speech detector loads these at run time, so they are served as they are.
 mkdirSync('public/vad', { recursive: true });
-for (const [from, file] of [['@ricky0123/vad-web', 'silero_vad_v5.onnx'], ['@ricky0123/vad-web', 'vad.worklet.bundle.min.js'], ['onnxruntime-web', 'ort-wasm-simd-threaded.wasm']])
-  cpSync(`node_modules/${from}/dist/${file}`, `public/vad/${file}`);
+for (const [from, file] of [['@ricky0123/vad-web', 'silero_vad_v5.onnx'], ['@ricky0123/vad-web', 'vad.worklet.bundle.min.js'], ['onnxruntime-web', 'ort-wasm-simd-threaded.wasm']]) {
+  const src = `node_modules/${from}/dist/${file}`, to = `public/vad/${file}`;
+  if (!existsSync(to) || statSync(to).size !== statSync(src).size) cpSync(src, to);
+}
 
 const api = `http://127.0.0.1:${process.env.API_PORT || 5174}`;
 export default defineConfig({
